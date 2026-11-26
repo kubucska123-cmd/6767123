@@ -1,13 +1,14 @@
 --[[
-    XENOWARE // KICIAHOOK V3 ARCHITECTURE
+    XENOWARE // KICIAHOOK V3 FULL EDITION
     Target: Rivals
-    Features: Custom UI Engine (Sliders, Toggles, Dropdowns, Keybinds), Smooth Prediction Aimbot, Single-Lock Ragebot, Box + Health + Name ESP
+    Layout: Dual-Column Groupboxes, Watermark, Notifications, Color Picker, Keybinds, Sliders
 ]]
 
 local UserInputService = game:GetService("UserInputService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local Stats = game:GetService("Stats")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
@@ -16,17 +17,20 @@ local parentGui
 pcall(function() parentGui = game:GetService("CoreGui") end)
 if not parentGui then parentGui = LocalPlayer:WaitForChild("PlayerGui") end
 
-if parentGui:FindFirstChild("XenowareKiciaV3") then
-	parentGui.XenowareKiciaV3:Destroy()
+for _, name in ipairs({"XenowareKiciaV3", "XenowareKiciaFull"}) do
+	if parentGui:FindFirstChild(name) then
+		parentGui[name]:Destroy()
+	end
 end
 
 -- ==========================================
--- 1. KONFIGURÁCIÓ (MINDEN FINOMHANGOLHATÓ)
+-- 1. TELJES KONFIGURÁCIÓ
 -- ==========================================
 local Config = {
 	Menu = {
 		ToggleKey = Enum.KeyCode.RightShift,
-		AccentColor = Color3.fromRGB(155, 85, 255), -- KiciaHook Lila
+		Accent = Color3.fromRGB(145, 75, 255),
+		Watermark = true,
 		ListeningKey = false
 	},
 	Aimbot = {
@@ -34,417 +38,548 @@ local Config = {
 		HoldRMB = true,
 		WallCheck = true,
 		TeamCheck = true,
-		TargetPart = "Head", -- "Head", "HumanoidRootPart", "UpperTorso"
+		TargetPart = "Head",
 		FOV = 160,
 		ShowFOV = true,
-		Smoothness = 0.22,
+		FOVFilled = false,
+		Smoothness = 0.25,
 		Prediction = 0.045
 	},
 	Ragebot = {
 		Enabled = false,
+		Mode = "Above", -- "Above", "Behind", "Orbit"
 		AutoFire = false,
-		OffsetY = 5.5, -- Hány studdal legyen felette
-		OrbitSpeed = 0, -- 0 = fixen felette, >0 = körözés felette
-		OrbitRadius = 3
+		Noclip = true,
+		DistanceY = 5.5,
+		DistanceZ = 4.0,
+		OrbitSpeed = 8,
+		OrbitRadius = 4.5,
+		TargetMode = "Closest" -- "Closest", "LowestHP"
 	},
 	Visuals = {
-		ESP = false,
+		Enabled = false,
 		Boxes = true,
+		CornerBox = false,
 		Names = true,
+		Distance = true,
 		HealthBar = true,
-		BoxColor = Color3.fromRGB(175, 100, 255)
+		Tracers = false,
+		BoxColor = Color3.fromRGB(165, 95, 255)
+	},
+	Misc = {
+		SpeedEnabled = false,
+		WalkSpeed = 24,
+		JumpEnabled = false,
+		JumpPower = 60,
+		Spinbot = false,
+		SpinSpeed = 25
 	}
 }
 
 local lockedTarget = nil
 local orbitAngle = 0
+local spinAngle = 0
 
 -- ==========================================
--- 2. KICIAHOOK V3 UI ENGINE
+-- 2. KICIAHOOK V3 UI LIBRARY
 -- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "XenowareKiciaV3"
+ScreenGui.Name = "XenowareKiciaFull"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = parentGui
 
+-- Értesítési Rendszer (Notifications)
+local NotifHolder = Instance.new("Frame")
+NotifHolder.Size = UDim2.new(0, 260, 0, 300)
+NotifHolder.Position = UDim2.new(1, -275, 1, -315)
+NotifHolder.BackgroundTransparency = 1
+NotifHolder.Parent = ScreenGui
+
+local NotifLayout = Instance.new("UIListLayout", NotifHolder)
+NotifLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+NotifLayout.Padding = UDim.new(0, 6)
+
+local function Notify(title, msg, duration)
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, 52)
+	card.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+	card.BorderSizePixel = 0
+	card.Parent = NotifHolder
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 6)
+
+	local stroke = Instance.new("UIStroke", card)
+	stroke.Color = Config.Menu.Accent
+	stroke.Thickness = 1
+
+	local bar = Instance.new("Frame", card)
+	bar.Size = UDim2.new(0, 3, 1, -10)
+	bar.Position = UDim2.new(0, 5, 0, 5)
+	bar.BackgroundColor3 = Config.Menu.Accent
+	bar.BorderSizePixel = 0
+	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+
+	local tLbl = Instance.new("TextLabel", card)
+	tLbl.Size = UDim2.new(1, -20, 0, 20)
+	tLbl.Position = UDim2.new(0, 15, 0, 5)
+	tLbl.BackgroundTransparency = 1
+	tLbl.Text = title
+	tLbl.TextColor3 = Color3.fromRGB(245, 245, 255)
+	tLbl.Font = Enum.Font.GothamBold
+	tLbl.TextSize = 12
+	tLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+	local mLbl = Instance.new("TextLabel", card)
+	mLbl.Size = UDim2.new(1, -20, 0, 20)
+	mLbl.Position = UDim2.new(0, 15, 0, 25)
+	mLbl.BackgroundTransparency = 1
+	mLbl.Text = msg
+	mLbl.TextColor3 = Color3.fromRGB(170, 170, 185)
+	mLbl.Font = Enum.Font.Gotham
+	mLbl.TextSize = 11
+	mLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+	task.delay(duration or 3, function()
+		if card and card.Parent then
+			TweenService:Create(card, TweenInfo.new(0.25), {BackgroundTransparency = 1}):Play()
+			task.wait(0.25)
+			card:Destroy()
+		end
+	end)
+end
+
+-- Watermark (Felső információs sáv)
+local WatermarkFrame = Instance.new("Frame")
+WatermarkFrame.Size = UDim2.new(0, 310, 0, 28)
+WatermarkFrame.Position = UDim2.new(0, 15, 0, 15)
+WatermarkFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 19)
+WatermarkFrame.BorderSizePixel = 0
+WatermarkFrame.Parent = ScreenGui
+Instance.new("UICorner", WatermarkFrame).CornerRadius = UDim.new(0, 5)
+
+local WmStroke = Instance.new("UIStroke", WatermarkFrame)
+WmStroke.Color = Color3.fromRGB(40, 38, 52)
+WmStroke.Thickness = 1
+
+local WmTopLine = Instance.new("Frame", WatermarkFrame)
+WmTopLine.Size = UDim2.new(1, 0, 0, 2)
+WmTopLine.BackgroundColor3 = Config.Menu.Accent
+WmTopLine.BorderSizePixel = 0
+
+local WmText = Instance.new("TextLabel", WatermarkFrame)
+WmText.Size = UDim2.new(1, -16, 1, 0)
+WmText.Position = UDim2.new(0, 8, 0, 0)
+WmText.BackgroundTransparency = 1
+WmText.Text = "xenoware.cc | kicia v3 | rivals"
+WmText.TextColor3 = Color3.fromRGB(230, 230, 240)
+WmText.Font = Enum.Font.Code
+WmText.TextSize = 12
+WmText.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Főablak (KiciaHook v3 stílus)
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 620, 0, 420)
-MainFrame.Position = UDim2.new(0.5, -310, 0.5, -210)
-MainFrame.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
+MainFrame.Size = UDim2.new(0, 680, 0, 460)
+MainFrame.Position = UDim2.new(0.5, -340, 0.5, -230)
+MainFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
 MainFrame.Draggable = true
 MainFrame.Parent = ScreenGui
 Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
 
-local MainStroke = Instance.new("UIStroke")
+local MainStroke = Instance.new("UIStroke", MainFrame)
+MainStroke.Color = Color3.fromRGB(45, 42, 60)
 MainStroke.Thickness = 1.5
-MainStroke.Color = Color3.fromRGB(45, 40, 60)
-MainStroke.Parent = MainFrame
 
--- Felső sáv
-local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 42)
-TopBar.BackgroundColor3 = Color3.fromRGB(17, 17, 23)
-TopBar.BorderSizePixel = 0
-TopBar.Parent = MainFrame
-Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 8)
+-- Fejléc
+local Header = Instance.new("Frame", MainFrame)
+Header.Size = UDim2.new(1, 0, 0, 44)
+Header.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+Header.BorderSizePixel = 0
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 8)
 
-local BrandTitle = Instance.new("TextLabel")
-BrandTitle.Size = UDim2.new(0, 250, 1, 0)
-BrandTitle.Position = UDim2.new(0, 16, 0, 0)
-BrandTitle.BackgroundTransparency = 1
-BrandTitle.Text = "XENOWARE"
-BrandTitle.TextColor3 = Color3.fromRGB(240, 240, 245)
-BrandTitle.TextSize = 16
-BrandTitle.Font = Enum.Font.GothamBold
-BrandTitle.TextXAlignment = Enum.TextXAlignment.Left
-BrandTitle.Parent = TopBar
+local HeaderAccent = Instance.new("Frame", Header)
+HeaderAccent.Size = UDim2.new(1, 0, 0, 2)
+HeaderAccent.Position = UDim2.new(0, 0, 1, -2)
+HeaderAccent.BackgroundColor3 = Config.Menu.Accent
+HeaderAccent.BorderSizePixel = 0
 
-local SubBadge = Instance.new("TextLabel")
-SubBadge.Size = UDim2.new(0, 85, 0, 20)
-SubBadge.Position = UDim2.new(0, 118, 0.5, -10)
-SubBadge.BackgroundColor3 = Config.Menu.AccentColor
-SubBadge.Text = "KICIA V3"
-SubBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
-SubBadge.TextSize = 11
-SubBadge.Font = Enum.Font.GothamBold
-SubBadge.Parent = TopBar
-Instance.new("UICorner", SubBadge).CornerRadius = UDim.new(0, 4)
+local LogoText = Instance.new("TextLabel", Header)
+LogoText.Size = UDim2.new(0, 220, 1, 0)
+LogoText.Position = UDim2.new(0, 16, 0, 0)
+LogoText.BackgroundTransparency = 1
+LogoText.Text = "XENOWARE <font color='#914BFF'>V3</font>"
+LogoText.RichText = true
+LogoText.TextColor3 = Color3.fromRGB(245, 245, 255)
+LogoText.Font = Enum.Font.GothamBold
+LogoText.TextSize = 16
+LogoText.TextXAlignment = Enum.TextXAlignment.Left
 
--- Bal oldali navigáció
-local Sidebar = Instance.new("Frame")
-Sidebar.Size = UDim2.new(0, 145, 1, -56)
-Sidebar.Position = UDim2.new(0, 10, 0, 48)
-Sidebar.BackgroundColor3 = Color3.fromRGB(17, 17, 23)
-Sidebar.BorderSizePixel = 0
-Sidebar.Parent = MainFrame
-Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 6)
+-- Felső Tab Sáv (KiciaHook vízszintes navigáció)
+local TabBar = Instance.new("Frame", Header)
+TabBar.Size = UDim2.new(0, 420, 0, 30)
+TabBar.Position = UDim2.new(1, -432, 0.5, -15)
+TabBar.BackgroundTransparency = 1
 
-local SidebarLayout = Instance.new("UIListLayout", Sidebar)
-SidebarLayout.Padding = UDim.new(0, 6)
-SidebarLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+local TabBarLayout = Instance.new("UIListLayout", TabBar)
+TabBarLayout.FillDirection = Enum.FillDirection.Horizontal
+TabBarLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+TabBarLayout.Padding = UDim.new(0, 6)
 
-local SidebarPad = Instance.new("UIPadding", Sidebar)
-SidebarPad.PaddingTop = UDim.new(0, 10)
+-- Tartalom Konténer
+local Body = Instance.new("Frame", MainFrame)
+Body.Size = UDim2.new(1, -24, 1, -58)
+Body.Position = UDim2.new(0, 12, 0, 50)
+Body.BackgroundTransparency = 1
 
--- Tartalom terület
-local PageContainer = Instance.new("Frame")
-PageContainer.Size = UDim2.new(1, -173, 1, -56)
-PageContainer.Position = UDim2.new(0, 163, 0, 48)
-PageContainer.BackgroundColor3 = Color3.fromRGB(17, 17, 23)
-PageContainer.BorderSizePixel = 0
-PageContainer.Parent = MainFrame
-Instance.new("UICorner", PageContainer).CornerRadius = UDim.new(0, 6)
+local AllPages = {}
+local AllTabBtns = {}
 
-local Tabs = {}
-local Pages = {}
+local function CreatePage(tabName)
+	local tBtn = Instance.new("TextButton", TabBar)
+	tBtn.Size = UDim2.new(0, 78, 1, 0)
+	tBtn.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
+	tBtn.Text = tabName
+	tBtn.TextColor3 = Color3.fromRGB(160, 160, 175)
+	tBtn.Font = Enum.Font.GothamSemibold
+	tBtn.TextSize = 12
+	Instance.new("UICorner", tBtn).CornerRadius = UDim.new(0, 5)
 
-local function CreateTab(name)
-	local TabBtn = Instance.new("TextButton")
-	TabBtn.Size = UDim2.new(0.88, 0, 0, 34)
-	TabBtn.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
-	TabBtn.Text = name
-	TabBtn.TextColor3 = Color3.fromRGB(150, 150, 165)
-	TabBtn.Font = Enum.Font.GothamSemibold
-	TabBtn.TextSize = 13
-	TabBtn.Parent = Sidebar
-	Instance.new("UICorner", TabBtn).CornerRadius = UDim.new(0, 5)
+	local page = Instance.new("Frame", Body)
+	page.Size = UDim2.new(1, 0, 1, 0)
+	page.BackgroundTransparency = 1
+	page.Visible = false
 
-	local Page = Instance.new("ScrollingFrame")
-	Page.Size = UDim2.new(1, -16, 1, -16)
-	Page.Position = UDim2.new(0, 8, 0, 8)
-	Page.BackgroundTransparency = 1
-	Page.BorderSizePixel = 0
-	Page.ScrollBarThickness = 3
-	Page.ScrollBarImageColor3 = Config.Menu.AccentColor
-	Page.CanvasSize = UDim2.new(0, 0, 0, 0)
-	Page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	Page.Visible = false
-	Page.Parent = PageContainer
+	-- Bal és Jobb oszlop (Groupboxoknak)
+	local leftCol = Instance.new("ScrollingFrame", page)
+	leftCol.Size = UDim2.new(0.49, 0, 1, 0)
+	leftCol.BackgroundTransparency = 1
+	leftCol.BorderSizePixel = 0
+	leftCol.ScrollBarThickness = 2
+	leftCol.ScrollBarImageColor3 = Config.Menu.Accent
+	leftCol.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	leftCol.CanvasSize = UDim2.new(0, 0, 0, 0)
+	local lLay = Instance.new("UIListLayout", leftCol)
+	lLay.Padding = UDim.new(0, 10)
 
-	local PageLayout = Instance.new("UIListLayout", Page)
-	PageLayout.Padding = UDim.new(0, 8)
-	PageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	local rightCol = Instance.new("ScrollingFrame", page)
+	rightCol.Size = UDim2.new(0.49, 0, 1, 0)
+	rightCol.Position = UDim2.new(0.51, 0, 0, 0)
+	rightCol.BackgroundTransparency = 1
+	rightCol.BorderSizePixel = 0
+	rightCol.ScrollBarThickness = 2
+	rightCol.ScrollBarImageColor3 = Config.Menu.Accent
+	rightCol.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	rightCol.CanvasSize = UDim2.new(0, 0, 0, 0)
+	local rLay = Instance.new("UIListLayout", rightCol)
+	rLay.Padding = UDim.new(0, 10)
 
-	TabBtn.MouseButton1Click:Connect(function()
-		for _, p in pairs(Pages) do p.Visible = false end
-		for _, t in pairs(Tabs) do
-			TweenService:Create(t, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(22, 22, 30), TextColor3 = Color3.fromRGB(150, 150, 165)}):Play()
+	tBtn.MouseButton1Click:Connect(function()
+		for _, p in ipairs(AllPages) do p.Visible = false end
+		for _, b in ipairs(AllTabBtns) do
+			TweenService:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(22, 22, 30), TextColor3 = Color3.fromRGB(160, 160, 175)}):Play()
 		end
-		Page.Visible = true
-		TweenService:Create(TabBtn, TweenInfo.new(0.2), {BackgroundColor3 = Config.Menu.AccentColor, TextColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+		page.Visible = true
+		TweenService:Create(tBtn, TweenInfo.new(0.15), {BackgroundColor3 = Config.Menu.Accent, TextColor3 = Color3.fromRGB(255, 255, 255)}):Play()
 	end)
 
-	table.insert(Tabs, TabBtn)
-	table.insert(Pages, Page)
-	return Page, TabBtn
+	table.insert(AllPages, page)
+	table.insert(AllTabBtns, tBtn)
+	return page, leftCol, rightCol, tBtn
 end
 
--- UI Komponens Készítők
-local function AddSection(page, titleText)
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -10, 0, 22)
+-- Groupbox (Kártya) Készítő
+local function CreateGroupbox(column, title)
+	local box = Instance.new("Frame", column)
+	box.Size = UDim2.new(1, -4, 0, 40)
+	box.AutomaticSize = Enum.AutomaticSize.Y
+	box.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+	box.BorderSizePixel = 0
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+
+	local stroke = Instance.new("UIStroke", box)
+	stroke.Color = Color3.fromRGB(34, 34, 46)
+	stroke.Thickness = 1
+
+	local header = Instance.new("TextLabel", box)
+	header.Size = UDim2.new(1, -16, 0, 28)
+	header.Position = UDim2.new(0, 10, 0, 2)
+	header.BackgroundTransparency = 1
+	header.Text = string.upper(title)
+	header.TextColor3 = Config.Menu.Accent
+	header.Font = Enum.Font.GothamBold
+	header.TextSize = 11
+	header.TextXAlignment = Enum.TextXAlignment.Left
+
+	local container = Instance.new("Frame", box)
+	container.Size = UDim2.new(1, -16, 0, 0)
+	container.Position = UDim2.new(0, 8, 0, 30)
+	container.AutomaticSize = Enum.AutomaticSize.Y
+	container.BackgroundTransparency = 1
+
+	local layout = Instance.new("UIListLayout", container)
+	layout.Padding = UDim.new(0, 6)
+
+	local pad = Instance.new("UIPadding", box)
+	pad.PaddingBottom = UDim.new(0, 10)
+
+	return container
+end
+
+-- UI Elem Készítők
+local function AddToggle(group, text, default, callback)
+	local row = Instance.new("Frame", group)
+	row.Size = UDim2.new(1, 0, 0, 26)
+	row.BackgroundTransparency = 1
+
+	local lbl = Instance.new("TextLabel", row)
+	lbl.Size = UDim2.new(0.75, 0, 1, 0)
 	lbl.BackgroundTransparency = 1
-	lbl.Text = "  " .. string.upper(titleText)
-	lbl.TextColor3 = Config.Menu.AccentColor
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 11
+	lbl.Text = text
+	lbl.TextColor3 = Color3.fromRGB(220, 220, 230)
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextSize = 12
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Parent = page
-end
 
-local function AddToggle(page, text, default, callback)
-	local Holder = Instance.new("Frame")
-	Holder.Size = UDim2.new(1, -8, 0, 36)
-	Holder.BackgroundColor3 = Color3.fromRGB(23, 23, 31)
-	Holder.BorderSizePixel = 0
-	Holder.Parent = page
-	Instance.new("UICorner", Holder).CornerRadius = UDim.new(0, 5)
+	local box = Instance.new("TextButton", row)
+	box.Size = UDim2.new(0, 18, 0, 18)
+	box.Position = UDim2.new(1, -20, 0.5, -9)
+	box.BackgroundColor3 = default and Config.Menu.Accent or Color3.fromRGB(28, 28, 38)
+	box.Text = default and "✓" or ""
+	box.TextColor3 = Color3.fromRGB(255, 255, 255)
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 12
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
 
-	local Label = Instance.new("TextLabel")
-	Label.Size = UDim2.new(0.7, 0, 1, 0)
-	Label.Position = UDim2.new(0, 12, 0, 0)
-	Label.BackgroundTransparency = 1
-	Label.Text = text
-	Label.TextColor3 = Color3.fromRGB(225, 225, 235)
-	Label.Font = Enum.Font.GothamMedium
-	Label.TextSize = 13
-	Label.TextXAlignment = Enum.TextXAlignment.Left
-	Label.Parent = Holder
-
-	local SwitchBg = Instance.new("TextButton")
-	SwitchBg.Size = UDim2.new(0, 42, 0, 20)
-	SwitchBg.Position = UDim2.new(1, -54, 0.5, -10)
-	SwitchBg.BackgroundColor3 = default and Config.Menu.AccentColor or Color3.fromRGB(40, 40, 52)
-	SwitchBg.Text = ""
-	SwitchBg.Parent = Holder
-	Instance.new("UICorner", SwitchBg).CornerRadius = UDim.new(1, 0)
-
-	local Knob = Instance.new("Frame")
-	Knob.Size = UDim2.new(0, 16, 0, 16)
-	Knob.Position = default and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
-	Knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	Knob.Parent = SwitchBg
-	Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+	local s = Instance.new("UIStroke", box)
+	s.Color = Color3.fromRGB(50, 50, 68)
+	s.Thickness = 1
 
 	local state = default
-	SwitchBg.MouseButton1Click:Connect(function()
+	box.MouseButton1Click:Connect(function()
 		state = not state
-		TweenService:Create(SwitchBg, TweenInfo.new(0.18), {BackgroundColor3 = state and Config.Menu.AccentColor or Color3.fromRGB(40, 40, 52)}):Play()
-		TweenService:Create(Knob, TweenInfo.new(0.18), {Position = state and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)}):Play()
+		box.BackgroundColor3 = state and Config.Menu.Accent or Color3.fromRGB(28, 28, 38)
+		box.Text = state and "✓" or ""
 		callback(state)
 	end)
 end
 
-local function AddSlider(page, text, min, max, default, decimals, callback)
-	local Holder = Instance.new("Frame")
-	Holder.Size = UDim2.new(1, -8, 0, 48)
-	Holder.BackgroundColor3 = Color3.fromRGB(23, 23, 31)
-	Holder.BorderSizePixel = 0
-	Holder.Parent = page
-	Instance.new("UICorner", Holder).CornerRadius = UDim.new(0, 5)
+local function AddSlider(group, text, min, max, default, decimals, callback)
+	local holder = Instance.new("Frame", group)
+	holder.Size = UDim2.new(1, 0, 0, 38)
+	holder.BackgroundTransparency = 1
 
-	local Label = Instance.new("TextLabel")
-	Label.Size = UDim2.new(0.6, 0, 0, 24)
-	Label.Position = UDim2.new(0, 12, 0, 2)
-	Label.BackgroundTransparency = 1
-	Label.Text = text
-	Label.TextColor3 = Color3.fromRGB(225, 225, 235)
-	Label.Font = Enum.Font.GothamMedium
-	Label.TextSize = 12
-	Label.TextXAlignment = Enum.TextXAlignment.Left
-	Label.Parent = Holder
+	local lbl = Instance.new("TextLabel", holder)
+	lbl.Size = UDim2.new(0.7, 0, 0, 18)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = text
+	lbl.TextColor3 = Color3.fromRGB(220, 220, 230)
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
 
-	local ValueLbl = Instance.new("TextLabel")
-	ValueLbl.Size = UDim2.new(0.3, 0, 0, 24)
-	ValueLbl.Position = UDim2.new(0.7, -12, 0, 2)
-	ValueLbl.BackgroundTransparency = 1
-	ValueLbl.Text = tostring(default)
-	ValueLbl.TextColor3 = Config.Menu.AccentColor
-	ValueLbl.Font = Enum.Font.GothamBold
-	ValueLbl.TextSize = 12
-	ValueLbl.TextXAlignment = Enum.TextXAlignment.Right
-	ValueLbl.Parent = Holder
+	local valLbl = Instance.new("TextLabel", holder)
+	valLbl.Size = UDim2.new(0.3, 0, 0, 18)
+	valLbl.Position = UDim2.new(0.7, 0, 0, 0)
+	valLbl.BackgroundTransparency = 1
+	valLbl.Text = tostring(default)
+	valLbl.TextColor3 = Config.Menu.Accent
+	valLbl.Font = Enum.Font.Code
+	valLbl.TextSize = 12
+	valLbl.TextXAlignment = Enum.TextXAlignment.Right
 
-	local BarBg = Instance.new("TextButton")
-	BarBg.Size = UDim2.new(1, -24, 0, 8)
-	BarBg.Position = UDim2.new(0, 12, 0, 30)
-	BarBg.BackgroundColor3 = Color3.fromRGB(35, 35, 48)
-	BarBg.Text = ""
-	BarBg.AutoButtonColor = false
-	BarBg.Parent = Holder
-	Instance.new("UICorner", BarBg).CornerRadius = UDim.new(1, 0)
+	local bg = Instance.new("TextButton", holder)
+	bg.Size = UDim2.new(1, 0, 0, 8)
+	bg.Position = UDim2.new(0, 0, 0, 22)
+	bg.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+	bg.Text = ""
+	bg.AutoButtonColor = false
+	Instance.new("UICorner", bg).CornerRadius = UDim.new(1, 0)
 
-	local Fill = Instance.new("Frame")
-	local initPercent = math.clamp((default - min) / (max - min), 0, 1)
-	Fill.Size = UDim2.new(initPercent, 0, 1, 0)
-	Fill.BackgroundColor3 = Config.Menu.AccentColor
-	Fill.BorderSizePixel = 0
-	Fill.Parent = BarBg
-	Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
+	local fill = Instance.new("Frame", bg)
+	local pct = math.clamp((default - min) / (max - min), 0, 1)
+	fill.Size = UDim2.new(pct, 0, 1, 0)
+	fill.BackgroundColor3 = Config.Menu.Accent
+	fill.BorderSizePixel = 0
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 
 	local dragging = false
-	local function updateSlider(input)
-		local pos = math.clamp((input.Position.X - BarBg.AbsolutePosition.X) / BarBg.AbsoluteSize.X, 0, 1)
-		Fill.Size = UDim2.new(pos, 0, 1, 0)
-		local rawVal = min + (max - min) * pos
-		local mult = 10 ^ decimals
-		local val = math.floor(rawVal * mult + 0.5) / mult
-		ValueLbl.Text = tostring(val)
+	local function update(input)
+		local p = math.clamp((input.Position.X - bg.AbsolutePosition.X) / bg.AbsoluteSize.X, 0, 1)
+		fill.Size = UDim2.new(p, 0, 1, 0)
+		local raw = min + (max - min) * p
+		local m = 10 ^ decimals
+		local val = math.floor(raw * m + 0.5) / m
+		valLbl.Text = tostring(val)
 		callback(val)
 	end
 
-	BarBg.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			dragging = true
-			updateSlider(input)
-		end
+	bg.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true; update(i) end
 	end)
-
-	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			dragging = false
-		end
+	UserInputService.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
 	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-			updateSlider(input)
-		end
+	UserInputService.InputChanged:Connect(function(i)
+		if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then update(i) end
 	end)
 end
 
-local function AddDropdown(page, text, options, default, callback)
-	local Holder = Instance.new("Frame")
-	Holder.Size = UDim2.new(1, -8, 0, 36)
-	Holder.BackgroundColor3 = Color3.fromRGB(23, 23, 31)
-	Holder.BorderSizePixel = 0
-	Holder.Parent = page
-	Instance.new("UICorner", Holder).CornerRadius = UDim.new(0, 5)
+local function AddDropdown(group, text, options, default, callback)
+	local row = Instance.new("Frame", group)
+	row.Size = UDim2.new(1, 0, 0, 28)
+	row.BackgroundTransparency = 1
 
-	local Label = Instance.new("TextLabel")
-	Label.Size = UDim2.new(0.5, 0, 1, 0)
-	Label.Position = UDim2.new(0, 12, 0, 0)
-	Label.BackgroundTransparency = 1
-	Label.Text = text
-	Label.TextColor3 = Color3.fromRGB(225, 225, 235)
-	Label.Font = Enum.Font.GothamMedium
-	Label.TextSize = 13
-	Label.TextXAlignment = Enum.TextXAlignment.Left
-	Label.Parent = Holder
+	local lbl = Instance.new("TextLabel", row)
+	lbl.Size = UDim2.new(0.5, 0, 1, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = text
+	lbl.TextColor3 = Color3.fromRGB(220, 220, 230)
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
 
 	local idx = 1
 	for i, v in ipairs(options) do if v == default then idx = i end end
 
-	local CycleBtn = Instance.new("TextButton")
-	CycleBtn.Size = UDim2.new(0, 150, 0, 24)
-	CycleBtn.Position = UDim2.new(1, -162, 0.5, -12)
-	CycleBtn.BackgroundColor3 = Color3.fromRGB(32, 32, 44)
-	CycleBtn.Text = options[idx]
-	CycleBtn.TextColor3 = Config.Menu.AccentColor
-	CycleBtn.Font = Enum.Font.GothamBold
-	CycleBtn.TextSize = 12
-	CycleBtn.Parent = Holder
-	Instance.new("UICorner", CycleBtn).CornerRadius = UDim.new(0, 4)
+	local btn = Instance.new("TextButton", row)
+	btn.Size = UDim2.new(0, 125, 0, 22)
+	btn.Position = UDim2.new(1, -125, 0.5, -11)
+	btn.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+	btn.Text = options[idx]
+	btn.TextColor3 = Config.Menu.Accent
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextSize = 11
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
 
-	CycleBtn.MouseButton1Click:Connect(function()
+	btn.MouseButton1Click:Connect(function()
 		idx = idx + 1
 		if idx > #options then idx = 1 end
-		CycleBtn.Text = options[idx]
+		btn.Text = options[idx]
 		callback(options[idx])
 	end)
 end
 
 -- ==========================================
--- 3. FÜLEK ÉS BEÁLLÍTÁSOK FELÉPÍTÉSE
+-- 3. FÜLEK ÉS MODULOK FELÉPÍTÉSE
 -- ==========================================
-local LegitPage, LegitBtn = CreateTab("Aimbot")
-local RagePage, _ = CreateTab("Ragebot")
-local VisualsPage, _ = CreateTab("Visuals")
-local SettingsPage, _ = CreateTab("Settings")
+local AimPage, AimL, AimR, AimBtn = CreatePage("Legit")
+local RagePage, RageL, RageR, _ = CreatePage("Rage")
+local VisPage, VisL, VisR, _ = CreatePage("Visuals")
+local MiscPage, MiscL, MiscR, _ = CreatePage("Misc")
+local SetPage, SetL, SetR, _ = CreatePage("Settings")
 
--- Alapértelmezett aktív fül
-LegitPage.Visible = true
-LegitBtn.BackgroundColor3 = Config.Menu.AccentColor
-LegitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+AimPage.Visible = true
+AimBtn.BackgroundColor3 = Config.Menu.Accent
+AimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 
--- AIMBOT TAB
-AddSection(LegitPage, "Fő Célzás Beállítások")
-AddToggle(LegitPage, "Aimbot Engedélyezése", Config.Aimbot.Enabled, function(v) Config.Aimbot.Enabled = v end)
-AddToggle(LegitPage, "Csak Jobb Klikkre (Hold RMB)", Config.Aimbot.HoldRMB, function(v) Config.Aimbot.HoldRMB = v end)
-AddToggle(LegitPage, "Wall Check (Falellenőrzés)", Config.Aimbot.WallCheck, function(v) Config.Aimbot.WallCheck = v end)
-AddToggle(LegitPage, "Team Check", Config.Aimbot.TeamCheck, function(v) Config.Aimbot.TeamCheck = v end)
-AddDropdown(LegitPage, "Célpont Testrész", {"Head", "HumanoidRootPart", "UpperTorso"}, Config.Aimbot.TargetPart, function(v) Config.Aimbot.TargetPart = v end)
+-- LEGIT TAB
+local AimMain = CreateGroupbox(AimL, "Aimbot Beállítások")
+AddToggle(AimMain, "Aimbot Engedélyezése", Config.Aimbot.Enabled, function(v) Config.Aimbot.Enabled = v end)
+AddToggle(AimMain, "Csak Jobb Klikkre (Hold RMB)", Config.Aimbot.HoldRMB, function(v) Config.Aimbot.HoldRMB = v end)
+AddToggle(AimMain, "Wall Check (Falellenőrzés)", Config.Aimbot.WallCheck, function(v) Config.Aimbot.WallCheck = v end)
+AddToggle(AimMain, "Team Check", Config.Aimbot.TeamCheck, function(v) Config.Aimbot.TeamCheck = v end)
+AddDropdown(AimMain, "Célzott Testrész", {"Head", "HumanoidRootPart", "UpperTorso"}, Config.Aimbot.TargetPart, function(v) Config.Aimbot.TargetPart = v end)
 
-AddSection(LegitPage, "Finomhangolás")
-AddToggle(LegitPage, "FOV Kör Megjelenítése", Config.Aimbot.ShowFOV, function(v) Config.Aimbot.ShowFOV = v end)
-AddSlider(LegitPage, "FOV Sugár (Méret)", 30, 500, Config.Aimbot.FOV, 0, function(v) Config.Aimbot.FOV = v end)
-AddSlider(LegitPage, "Smoothness (Simaság)", 0.05, 1.0, Config.Aimbot.Smoothness, 2, function(v) Config.Aimbot.Smoothness = v end)
-AddSlider(LegitPage, "Prediction (Előretartás)", 0.00, 0.20, Config.Aimbot.Prediction, 3, function(v) Config.Aimbot.Prediction = v end)
+local AimTune = CreateGroupbox(AimR, "Pontosság & FOV")
+AddToggle(AimTune, "FOV Kör Mutatása", Config.Aimbot.ShowFOV, function(v) Config.Aimbot.ShowFOV = v end)
+AddToggle(AimTune, "Kitöltött FOV Kör", Config.Aimbot.FOVFilled, function(v) Config.Aimbot.FOVFilled = v end)
+AddSlider(AimTune, "FOV Sugár", 30, 500, Config.Aimbot.FOV, 0, function(v) Config.Aimbot.FOV = v end)
+AddSlider(AimTune, "Smoothness (Simaság)", 0.05, 1.0, Config.Aimbot.Smoothness, 2, function(v) Config.Aimbot.Smoothness = v end)
+AddSlider(AimTune, "Prediction (Előretartás)", 0.00, 0.25, Config.Aimbot.Prediction, 3, function(v) Config.Aimbot.Prediction = v end)
 
--- RAGEBOT TAB
-AddSection(RagePage, "Target Lock & TP Rage")
-AddToggle(RagePage, "Ragebot (Single Target Lock)", Config.Ragebot.Enabled, function(v) 
-	Config.Ragebot.Enabled = v 
+-- RAGE TAB (Ellenfélre rátapadó Ragebot)
+local RageMain = CreateGroupbox(RageL, "Ragebot Target Lock")
+AddToggle(RageMain, "Ragebot Bekapcsolása", Config.Ragebot.Enabled, function(v)
+	Config.Ragebot.Enabled = v
 	if not v then lockedTarget = nil end
+	Notify("Ragebot", v and "Bekapcsolva - Célpont követése" or "Kikapcsolva", 2)
 end)
-AddToggle(RagePage, "Auto-Shoot (Triggerbot)", Config.Ragebot.AutoFire, function(v) Config.Ragebot.AutoFire = v end)
-AddSlider(RagePage, "Magasság Ellenfél Felett (Stud)", 2, 15, Config.Ragebot.OffsetY, 1, function(v) Config.Ragebot.OffsetY = v end)
-AddSlider(RagePage, "Orbit Sebesség (0 = Fix)", 0, 20, Config.Ragebot.OrbitSpeed, 1, function(v) Config.Ragebot.OrbitSpeed = v end)
-AddSlider(RagePage, "Orbit Sugár", 1, 10, Config.Ragebot.OrbitRadius, 1, function(v) Config.Ragebot.OrbitRadius = v end)
+AddDropdown(RageMain, "Követési Mód", {"Above", "Behind", "Orbit"}, Config.Ragebot.Mode, function(v) Config.Ragebot.Mode = v end)
+AddDropdown(RageMain, "Célpont Választás", {"Closest", "LowestHP"}, Config.Ragebot.TargetMode, function(v) Config.Ragebot.TargetMode = v end)
+AddToggle(RageMain, "Auto-Shoot (Automata Lövés)", Config.Ragebot.AutoFire, function(v) Config.Ragebot.AutoFire = v end)
+AddToggle(RageMain, "Noclip (Falakon Átmenés)", Config.Ragebot.Noclip, function(v) Config.Ragebot.Noclip = v end)
+
+local RagePos = CreateGroupbox(RageR, "Pozíció & Orbit Finomhangolás")
+AddSlider(RagePos, "Magasság Felette (Above Y)", 1, 15, Config.Ragebot.DistanceY, 1, function(v) Config.Ragebot.DistanceY = v end)
+AddSlider(RagePos, "Távolság Mögötte (Behind Z)", 2, 12, Config.Ragebot.DistanceZ, 1, function(v) Config.Ragebot.DistanceZ = v end)
+AddSlider(RagePos, "Orbit Sebesség", 1, 25, Config.Ragebot.OrbitSpeed, 1, function(v) Config.Ragebot.OrbitSpeed = v end)
+AddSlider(RagePos, "Orbit Sugár", 2, 12, Config.Ragebot.OrbitRadius, 1, function(v) Config.Ragebot.OrbitRadius = v end)
 
 -- VISUALS TAB
-AddSection(VisualsPage, "ESP Megjelenítés")
-AddToggle(VisualsPage, "Master ESP Kapcsoló", Config.Visuals.ESP, function(v) Config.Visuals.ESP = v end)
-AddToggle(VisualsPage, "2D Box ESP", Config.Visuals.Boxes, function(v) Config.Visuals.Boxes = v end)
-AddToggle(VisualsPage, "Játékos Nevek", Config.Visuals.Names, function(v) Config.Visuals.Names = v end)
-AddToggle(VisualsPage, "Életerő Csík (Health Bar)", Config.Visuals.HealthBar, function(v) Config.Visuals.HealthBar = v end)
+local VisMain = CreateGroupbox(VisL, "Player ESP")
+AddToggle(VisMain, "Master ESP", Config.Visuals.Enabled, function(v) Config.Visuals.Enabled = v end)
+AddToggle(VisMain, "2D Box ESP", Config.Visuals.Boxes, function(v) Config.Visuals.Boxes = v end)
+AddToggle(VisMain, "Játékos Nevek", Config.Visuals.Names, function(v) Config.Visuals.Names = v end)
+AddToggle(VisMain, "Távolság Mutatása", Config.Visuals.Distance, function(v) Config.Visuals.Distance = v end)
+
+local VisExtra = CreateGroupbox(VisR, "Extra Vizuálok")
+AddToggle(VisExtra, "Életerő Csík (Health Bar)", Config.Visuals.HealthBar, function(v) Config.Visuals.HealthBar = v end)
+AddToggle(VisExtra, "Tracers (Vonalak)", Config.Visuals.Tracers, function(v) Config.Visuals.Tracers = v end)
+
+-- MISC TAB
+local MiscMove = CreateGroupbox(MiscL, "Mozgás Módosítók")
+AddToggle(MiscMove, "Speed Hack", Config.Misc.SpeedEnabled, function(v) Config.Misc.SpeedEnabled = v end)
+AddSlider(MiscMove, "Futási Sebesség", 16, 100, Config.Misc.WalkSpeed, 0, function(v) Config.Misc.WalkSpeed = v end)
+AddToggle(MiscMove, "JumpPower Hack", Config.Misc.JumpEnabled, function(v) Config.Misc.JumpEnabled = v end)
+AddSlider(MiscMove, "Ugrási Erő", 50, 180, Config.Misc.JumpPower, 0, function(v) Config.Misc.JumpPower = v end)
+
+local MiscAA = CreateGroupbox(MiscR, "Anti-Aim")
+AddToggle(MiscAA, "Spinbot (Karakter Pörgetése)", Config.Misc.Spinbot, function(v) Config.Misc.Spinbot = v end)
+AddSlider(MiscAA, "Pörgési Sebesség", 5, 60, Config.Misc.SpinSpeed, 0, function(v) Config.Misc.SpinSpeed = v end)
 
 -- SETTINGS TAB
-AddSection(SettingsPage, "Menü & Gyorsbillentyű")
-local KeyHolder = Instance.new("Frame")
-KeyHolder.Size = UDim2.new(1, -8, 0, 38)
-KeyHolder.BackgroundColor3 = Color3.fromRGB(23, 23, 31)
-KeyHolder.Parent = SettingsPage
-Instance.new("UICorner", KeyHolder).CornerRadius = UDim.new(0, 5)
+local SetMenu = CreateGroupbox(SetL, "Menü Beállítások")
+AddToggle(SetMenu, "Watermark Mutatása", Config.Menu.Watermark, function(v)
+	Config.Menu.Watermark = v
+	WatermarkFrame.Visible = v
+end)
 
-local KeyLbl = Instance.new("TextLabel")
-KeyLbl.Size = UDim2.new(0.5, 0, 1, 0)
-KeyLbl.Position = UDim2.new(0, 12, 0, 0)
+local KeyRow = Instance.new("Frame", SetMenu)
+KeyRow.Size = UDim2.new(1, 0, 0, 28)
+KeyRow.BackgroundTransparency = 1
+local KeyLbl = Instance.new("TextLabel", KeyRow)
+KeyLbl.Size = UDim2.new(0.55, 0, 1, 0)
 KeyLbl.BackgroundTransparency = 1
-KeyLbl.Text = "Menü Nyitás / Zárás Gomb"
-KeyLbl.TextColor3 = Color3.fromRGB(225, 225, 235)
-KeyLbl.Font = Enum.Font.GothamMedium
-KeyLbl.TextSize = 13
+KeyLbl.Text = "Menü Nyitás / Zárás"
+KeyLbl.TextColor3 = Color3.fromRGB(220, 220, 230)
+KeyLbl.Font = Enum.Font.Gotham
+KeyLbl.TextSize = 12
 KeyLbl.TextXAlignment = Enum.TextXAlignment.Left
-KeyLbl.Parent = KeyHolder
 
-local KeyBtn = Instance.new("TextButton")
-KeyBtn.Size = UDim2.new(0, 130, 0, 24)
-KeyBtn.Position = UDim2.new(1, -142, 0.5, -12)
-KeyBtn.BackgroundColor3 = Color3.fromRGB(32, 32, 44)
+local KeyBtn = Instance.new("TextButton", KeyRow)
+KeyBtn.Size = UDim2.new(0, 115, 0, 22)
+KeyBtn.Position = UDim2.new(1, -115, 0.5, -11)
+KeyBtn.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
 KeyBtn.Text = Config.Menu.ToggleKey.Name
-KeyBtn.TextColor3 = Config.Menu.AccentColor
+KeyBtn.TextColor3 = Config.Menu.Accent
 KeyBtn.Font = Enum.Font.GothamBold
-KeyBtn.TextSize = 12
-KeyBtn.Parent = KeyHolder
+KeyBtn.TextSize = 11
 Instance.new("UICorner", KeyBtn).CornerRadius = UDim.new(0, 4)
 
 KeyBtn.MouseButton1Click:Connect(function()
 	Config.Menu.ListeningKey = true
-	KeyBtn.Text = "Nyomj egy gombot..."
+	KeyBtn.Text = "Nyomj gombot..."
 end)
 
+local SetInfo = CreateGroupbox(SetR, "Rendszer Információ")
+local InfoLbl = Instance.new("TextLabel", SetInfo)
+InfoLbl.Size = UDim2.new(1, 0, 0, 60)
+InfoLbl.BackgroundTransparency = 1
+InfoLbl.Text = "Xenoware KiciaHook v3 Architecture\nJáték: Rivals\nStátusz: Aktív"
+InfoLbl.TextColor3 = Color3.fromRGB(170, 170, 185)
+InfoLbl.Font = Enum.Font.Code
+InfoLbl.TextSize = 11
+InfoLbl.TextXAlignment = Enum.TextXAlignment.Left
+InfoLbl.TextYAlignment = Enum.TextYAlignment.Top
+
 -- ==========================================
--- 4. AIMBOT, RAGEBOT & ESP LOGIKA
+-- 4. AIMBOT, RAGEBOT & ESP MOTOR
 -- ==========================================
 local FOVCircle = Drawing.new("Circle")
 FOVCircle.Thickness = 1.5
-FOVCircle.Color = Config.Menu.AccentColor
-FOVCircle.Filled = false
+FOVCircle.Color = Config.Menu.Accent
 FOVCircle.Visible = true
 
 local function IsValidEnemy(player)
@@ -474,9 +609,8 @@ local function IsVisible(part, char)
 	return true
 end
 
-local function GetClosestTarget()
+local function GetAimbotTarget()
 	local bestPart = nil
-	local bestChar = nil
 	local shortestDist = Config.Aimbot.FOV
 	local mousePos = UserInputService:GetMouseLocation()
 
@@ -491,167 +625,218 @@ local function GetClosestTarget()
 					if dist < shortestDist and IsVisible(part, char) then
 						shortestDist = dist
 						bestPart = part
-						bestChar = char
 					end
 				end
 			end
 		end
 	end
-	return bestPart, bestChar
+	return bestPart
 end
 
--- ESP Tároló
-local ESPObjects = {}
-local function ClearESP(player)
-	if ESPObjects[player] then
-		for _, obj in pairs(ESPObjects[player]) do
-			pcall(function() obj:Remove() end)
-		end
-		ESPObjects[player] = nil
-	end
-end
+local function FindRageTarget()
+	local myChar = LocalPlayer.Character
+	local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	if not myHrp then return nil end
 
-Players.PlayerRemoving:Connect(ClearESP)
+	local bestChar = nil
+	local bestMetric = math.huge
 
--- Fő Ciklus
-RunService.RenderStepped:Connect(function(dt)
-	local mousePos = UserInputService:GetMouseLocation()
-	FOVCircle.Position = mousePos
-	FOVCircle.Radius = Config.Aimbot.FOV
-	FOVCircle.Visible = Config.Aimbot.ShowFOV and Config.Aimbot.Enabled
-
-	local targetPart, targetChar = GetClosestTarget()
-
-	-- 1. AIMBOT MŰKÖDÉS
-	if Config.Aimbot.Enabled and targetPart then
-		local canAim = not Config.Aimbot.HoldRMB or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-		if canAim then
-			local vel = targetPart.AssemblyLinearVelocity or Vector3.zero
-			local predictedPos = targetPart.Position + (vel * Config.Aimbot.Prediction)
-			local screenPos, onScreen = Camera:WorldToViewportPoint(predictedPos)
-
-			if onScreen then
-				if mousemoverel then
-					local deltaX = (screenPos.X - mousePos.X) * Config.Aimbot.Smoothness
-					local deltaY = (screenPos.Y - mousePos.Y) * Config.Aimbot.Smoothness
-					mousemoverel(deltaX, deltaY)
-				else
-					local targetCF = CFrame.new(Camera.CFrame.Position, predictedPos)
-					Camera.CFrame = Camera.CFrame:Lerp(targetCF, Config.Aimbot.Smoothness)
-				end
+	for _, player in ipairs(Players:GetPlayers()) do
+		if IsValidEnemy(player) then
+			local char = player.Character
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local metric = (Config.Ragebot.TargetMode == "LowestHP") and hum.Health or (myHrp.Position - hrp.Position).Magnitude
+			if metric < bestMetric then
+				bestMetric = metric
+				bestChar = char
 			end
 		end
 	end
+	return bestChar
+end
 
-	-- 2. RAGEBOT MŰKÖDÉS (Single Target Lock + Orbit/Above)
-	if Config.Ragebot.Enabled then
+-- ESP Objektumok
+local ESPCache = {}
+Players.PlayerRemoving:Connect(function(plr)
+	if ESPCache[plr] then
+		for _, d in pairs(ESPCache[plr]) do pcall(function() d:Remove() end) end
+		ESPCache[plr] = nil
+	end
+end)
+
+-- Fizikai / Ragebot Ciklus (Heartbeat - pontosabb karaktermozgatás)
+RunService.Heartbeat:Connect(function(dt)
+	local myChar = LocalPlayer.Character
+	local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+
+	-- Misc Speed & Jump
+	if myHum then
+		if Config.Misc.SpeedEnabled then myHum.WalkSpeed = Config.Misc.WalkSpeed end
+		if Config.Misc.JumpEnabled then
+			myHum.UseJumpPower = true
+			myHum.JumpPower = Config.Misc.JumpPower
+		end
+	end
+
+	-- Spinbot
+	if Config.Misc.Spinbot and myHrp and not Config.Ragebot.Enabled then
+		spinAngle = spinAngle + (Config.Misc.SpinSpeed * dt * 10)
+		myHrp.CFrame = CFrame.new(myHrp.Position) * CFrame.Angles(0, math.rad(spinAngle), 0)
+	end
+
+	-- RAGEBOT (Közvetlenül az enemyre megy és rátapad)
+	if Config.Ragebot.Enabled and myChar and myHrp then
+		if Config.Ragebot.Noclip then
+			for _, part in ipairs(myChar:GetDescendants()) do
+				if part:IsA("BasePart") then part.CanCollide = false end
+			end
+		end
+
 		if not lockedTarget or not lockedTarget.Parent or not lockedTarget:FindFirstChildOfClass("Humanoid") or lockedTarget:FindFirstChildOfClass("Humanoid").Health <= 0 then
-			lockedTarget = nil
-			-- Keres egy élő ellenfelet (akár FOV-n kívül is)
-			local nearestDist = math.huge
-			local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-			if myHrp then
-				for _, plr in ipairs(Players:GetPlayers()) do
-					if IsValidEnemy(plr) then
-						local d = (myHrp.Position - plr.Character.HumanoidRootPart.Position).Magnitude
-						if d < nearestDist then
-							nearestDist = d
-							lockedTarget = plr.Character
-						end
-					end
-				end
-			end
+			lockedTarget = FindRageTarget()
 		end
 
 		if lockedTarget and lockedTarget:FindFirstChild("HumanoidRootPart") then
-			local myChar = LocalPlayer.Character
-			local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
 			local enemyHrp = lockedTarget.HumanoidRootPart
 			local enemyHead = lockedTarget:FindFirstChild("Head") or enemyHrp
+			local targetPos
 
-			if myHrp then
-				myHrp.AssemblyLinearVelocity = Vector3.zero
-				local offset = Vector3.new(0, Config.Ragebot.OffsetY, 0)
-				if Config.Ragebot.OrbitSpeed > 0 then
-					orbitAngle = orbitAngle + (Config.Ragebot.OrbitSpeed * dt)
-					offset = Vector3.new(
-						math.cos(orbitAngle) * Config.Ragebot.OrbitRadius,
-						Config.Ragebot.OffsetY,
-						math.sin(orbitAngle) * Config.Ragebot.OrbitRadius
-					)
-				end
-				myChar:PivotTo(CFrame.new(enemyHrp.Position + offset, enemyHead.Position))
-				Camera.CFrame = CFrame.new(Camera.CFrame.Position, enemyHead.Position)
+			if Config.Ragebot.Mode == "Above" then
+				targetPos = enemyHrp.Position + Vector3.new(0, Config.Ragebot.DistanceY, 0)
+			elseif Config.Ragebot.Mode == "Behind" then
+				targetPos = (enemyHrp.CFrame * CFrame.new(0, 1.5, Config.Ragebot.DistanceZ)).Position
+			elseif Config.Ragebot.Mode == "Orbit" then
+				orbitAngle = orbitAngle + (Config.Ragebot.OrbitSpeed * dt)
+				targetPos = enemyHrp.Position + Vector3.new(
+					math.cos(orbitAngle) * Config.Ragebot.OrbitRadius,
+					Config.Ragebot.DistanceY * 0.5,
+					math.sin(orbitAngle) * Config.Ragebot.OrbitRadius
+				)
+			end
 
-				if Config.Ragebot.AutoFire and mouse1click then
-					mouse1click()
+			myHrp.AssemblyLinearVelocity = Vector3.zero
+			myHrp.AssemblyAngularVelocity = Vector3.zero
+			myChar:PivotTo(CFrame.new(targetPos, enemyHead.Position))
+			Camera.CFrame = CFrame.new(Camera.CFrame.Position, enemyHead.Position)
+
+			if Config.Ragebot.AutoFire and mouse1click then
+				mouse1click()
+			end
+		end
+	end
+end)
+
+-- Vizuális & Aimbot Ciklus (RenderStepped)
+RunService.RenderStepped:Connect(function()
+	local mousePos = UserInputService:GetMouseLocation()
+	FOVCircle.Position = mousePos
+	FOVCircle.Radius = Config.Aimbot.FOV
+	FOVCircle.Filled = Config.Aimbot.FOVFilled
+	FOVCircle.Transparency = Config.Aimbot.FOVFilled and 0.15 or 1
+	FOVCircle.Visible = Config.Aimbot.ShowFOV and Config.Aimbot.Enabled
+
+	-- Aimbot
+	if Config.Aimbot.Enabled and not Config.Ragebot.Enabled then
+		local canAim = not Config.Aimbot.HoldRMB or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+		if canAim then
+			local targetPart = GetAimbotTarget()
+			if targetPart then
+				local vel = targetPart.AssemblyLinearVelocity or Vector3.zero
+				local predPos = targetPart.Position + (vel * Config.Aimbot.Prediction)
+				local screenPos, onScreen = Camera:WorldToViewportPoint(predPos)
+
+				if onScreen then
+					if mousemoverel then
+						local dx = (screenPos.X - mousePos.X) * Config.Aimbot.Smoothness
+						local dy = (screenPos.Y - mousePos.Y) * Config.Aimbot.Smoothness
+						mousemoverel(dx, dy)
+					else
+						local cf = CFrame.new(Camera.CFrame.Position, predPos)
+						Camera.CFrame = Camera.CFrame:Lerp(cf, Config.Aimbot.Smoothness)
+					end
 				end
 			end
 		end
 	end
 
-	-- 3. ESP FRISSÍTÉS
+	-- ESP
+	local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 	for _, player in ipairs(Players:GetPlayers()) do
-		if Config.Visuals.ESP and IsValidEnemy(player) then
+		if Config.Visuals.Enabled and IsValidEnemy(player) then
 			local char = player.Character
 			local hrp = char:FindFirstChild("HumanoidRootPart")
 			local hum = char:FindFirstChildOfClass("Humanoid")
 			local pos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
 
 			if onScreen and pos.Z > 0 then
-				if not ESPObjects[player] then
-					ESPObjects[player] = {
+				if not ESPCache[player] then
+					ESPCache[player] = {
 						Box = Drawing.new("Square"),
 						Name = Drawing.new("Text"),
-						Health = Drawing.new("Line")
+						Health = Drawing.new("Line"),
+						Tracer = Drawing.new("Line")
 					}
-					ESPObjects[player].Box.Thickness = 1.5
-					ESPObjects[player].Box.Filled = false
-					ESPObjects[player].Name.Size = 13
-					ESPObjects[player].Name.Center = true
-					ESPObjects[player].Name.Outline = true
-					ESPObjects[player].Health.Thickness = 2
+					ESPCache[player].Box.Thickness = 1.5
+					ESPCache[player].Box.Filled = false
+					ESPCache[player].Name.Size = 13
+					ESPCache[player].Name.Center = true
+					ESPCache[player].Name.Outline = true
+					ESPCache[player].Health.Thickness = 2
+					ESPCache[player].Tracer.Thickness = 1
 				end
 
-				local esp = ESPObjects[player]
-				local h = math.clamp(2200 / pos.Z, 12, 400)
+				local esp = ESPCache[player]
+				local h = math.clamp(2200 / pos.Z, 12, 420)
 				local w = h * 0.6
-				local topLeft = Vector2.new(pos.X - w / 2, pos.Y - h / 2)
+				local tl = Vector2.new(pos.X - w / 2, pos.Y - h / 2)
 
 				esp.Box.Visible = Config.Visuals.Boxes
 				esp.Box.Color = Config.Visuals.BoxColor
 				esp.Box.Size = Vector2.new(w, h)
-				esp.Box.Position = topLeft
+				esp.Box.Position = tl
+
+				local distStr = ""
+				if Config.Visuals.Distance and myHrp then
+					distStr = string.format(" [%dm]", math.floor((myHrp.Position - hrp.Position).Magnitude))
+				end
 
 				esp.Name.Visible = Config.Visuals.Names
-				esp.Name.Text = player.Name
+				esp.Name.Text = player.Name .. distStr
 				esp.Name.Color = Color3.fromRGB(255, 255, 255)
-				esp.Name.Position = Vector2.new(pos.X, topLeft.Y - 16)
+				esp.Name.Position = Vector2.new(pos.X, tl.Y - 16)
 
-				local hpRatio = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+				local hpPct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
 				esp.Health.Visible = Config.Visuals.HealthBar
-				esp.Health.Color = Color3.fromHSV(hpRatio * 0.33, 1, 1)
-				esp.Health.From = Vector2.new(topLeft.X - 5, topLeft.Y + h)
-				esp.Health.To = Vector2.new(topLeft.X - 5, topLeft.Y + h - (h * hpRatio))
+				esp.Health.Color = Color3.fromHSV(hpPct * 0.33, 1, 1)
+				esp.Health.From = Vector2.new(tl.X - 5, tl.Y + h)
+				esp.Health.To = Vector2.new(tl.X - 5, tl.Y + h - (h * hpPct))
+
+				esp.Tracer.Visible = Config.Visuals.Tracers
+				esp.Tracer.Color = Config.Visuals.BoxColor
+				esp.Tracer.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+				esp.Tracer.To = Vector2.new(pos.X, tl.Y + h)
 			else
-				if ESPObjects[player] then
-					for _, obj in pairs(ESPObjects[player]) do obj.Visible = false end
+				if ESPCache[player] then
+					for _, d in pairs(ESPCache[player]) do d.Visible = false end
 				end
 			end
 		else
-			if ESPObjects[player] then
-				for _, obj in pairs(ESPObjects[player]) do obj.Visible = false end
+			if ESPCache[player] then
+				for _, d in pairs(ESPCache[player]) do d.Visible = false end
 			end
 		end
 	end
 end)
 
--- Gyorsbillentyű kezelés
+-- Gyorsbillentyűk
 UserInputService.InputBegan:Connect(function(input, gpe)
 	if Config.Menu.ListeningKey and input.UserInputType == Enum.UserInputType.Keyboard then
 		Config.Menu.ToggleKey = input.KeyCode
 		Config.Menu.ListeningKey = false
 		KeyBtn.Text = Config.Menu.ToggleKey.Name
+		Notify("Settings", "Új menü gomb: " .. Config.Menu.ToggleKey.Name, 2)
 		return
 	end
 
@@ -659,3 +844,5 @@ UserInputService.InputBegan:Connect(function(input, gpe)
 		MainFrame.Visible = not MainFrame.Visible
 	end
 end)
+
+Notify("Xenoware Kicia v3", "Sikeresen betöltve! Nyitás: " .. Config.Menu.ToggleKey.Name, 4)
