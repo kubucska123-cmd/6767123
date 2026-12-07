@@ -1,7 +1,7 @@
 --[[
-    XENOWARE // KICIAHOOK V3.5 PRO
+    XENOWARE // KICIAHOOK V3.6 (XENO EXECUTOR EDITION)
     Target: Rivals
-    Features: Auto-Save / Auto-Load Config, Strict Enemy Ragebot, Silent Aim, Auto-Fire Delay, Client Weapon Visuals
+    Fixes: Safe Drawing Wrapper, No Hook Crashes, Protected File I/O, Xeno-Safe UI
 ]]
 
 local UserInputService = game:GetService("UserInputService")
@@ -12,21 +12,29 @@ local HttpService = game:GetService("HttpService")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
--- GUI Szülő megkeresése
-local parentGui
-pcall(function() parentGui = game:GetService("CoreGui") end)
-if not parentGui then parentGui = LocalPlayer:WaitForChild("PlayerGui") end
+-- 1. BIZTONSÁGOS GUI SZÜLŐ (Xeno kompatibilis)
+local parentGui = nil
+pcall(function()
+	if gethui then
+		parentGui = gethui()
+	elseif game:GetService("CoreGui"):FindFirstChild("RobloxGui") then
+		parentGui = game:GetService("CoreGui")
+	end
+end)
+if not parentGui then
+	parentGui = LocalPlayer:WaitForChild("PlayerGui")
+end
 
-for _, name in ipairs({"XenowareKiciaV3", "XenowareKiciaFull", "XenowareKiciaV35"}) do
+for _, name in ipairs({"XenowareKiciaV3", "XenowareKiciaFull", "XenowareKiciaV35", "XenowareXeno"}) do
 	if parentGui:FindFirstChild(name) then
 		parentGui[name]:Destroy()
 	end
 end
 
 -- ==========================================
--- 1. KONFIGURÁCIÓ & AUTO-LOAD RENDSZER
+-- 2. KONFIGURÁCIÓ & BIZTONSÁGOS AUTO-LOAD
 -- ==========================================
-local ConfigFile = "Xenoware_Rivals_Config.json"
+local ConfigFile = "Xenoware_Xeno_Rivals.json"
 
 local Config = {
 	Menu = {
@@ -37,15 +45,12 @@ local Config = {
 	},
 	Aimbot = {
 		Enabled = false,
-		SilentAim = false,
-		SilentHitChance = 100,
 		HoldRMB = true,
 		WallCheck = true,
 		TeamCheck = true,
 		TargetPart = "Head",
 		FOV = 160,
 		ShowFOV = true,
-		FOVFilled = false,
 		Smoothness = 0.25,
 		Prediction = 0.045
 	},
@@ -53,7 +58,7 @@ local Config = {
 		Enabled = false,
 		Mode = "Above", -- "Above", "Behind", "Orbit"
 		AutoFire = false,
-		FireDelay = 0.05, -- Másodperc két lövés között
+		FireDelay = 0.05,
 		Noclip = true,
 		DistanceY = 5.5,
 		DistanceZ = 4.0,
@@ -67,7 +72,6 @@ local Config = {
 		Names = true,
 		Distance = true,
 		HealthBar = true,
-		Tracers = false,
 		WeaponChams = false,
 		WeaponMaterial = "Neon"
 	},
@@ -81,18 +85,17 @@ local Config = {
 	}
 }
 
--- Konfiguráció Mentése / Betöltése (Executor fájlrendszer)
 local function SaveConfig()
-	if writefile then
-		pcall(function()
+	pcall(function()
+		if writefile then
 			writefile(ConfigFile, HttpService:JSONEncode(Config))
-		end)
-	end
+		end
+	end)
 end
 
 local function LoadConfig()
-	if isfile and readfile and isfile(ConfigFile) then
-		pcall(function()
+	pcall(function()
+		if isfile and readfile and isfile(ConfigFile) then
 			local saved = HttpService:JSONDecode(readfile(ConfigFile))
 			for cat, tbl in pairs(saved) do
 				if Config[cat] and type(tbl) == "table" then
@@ -103,11 +106,10 @@ local function LoadConfig()
 					end
 				end
 			end
-		end)
-	end
+		end
+	end)
 end
 
--- Automatikus betöltés indításkor
 LoadConfig()
 
 local function GetAccentColor()
@@ -125,18 +127,18 @@ local lastShotTime = 0
 local listeningForKey = false
 
 -- ==========================================
--- 2. KICIAHOOK V3.5 UI ENGINE
+-- 3. XENO-SAFE KICIAHOOK UI
 -- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "XenowareKiciaV35"
+ScreenGui.Name = "XenowareXeno"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = parentGui
 
 -- Értesítések
 local NotifHolder = Instance.new("Frame", ScreenGui)
-NotifHolder.Size = UDim2.new(0, 270, 0, 300)
-NotifHolder.Position = UDim2.new(1, -285, 1, -315)
+NotifHolder.Size = UDim2.new(0, 260, 0, 250)
+NotifHolder.Position = UDim2.new(1, -275, 1, -265)
 NotifHolder.BackgroundTransparency = 1
 
 local NotifLayout = Instance.new("UIListLayout", NotifHolder)
@@ -144,47 +146,46 @@ NotifLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
 NotifLayout.Padding = UDim.new(0, 6)
 
 local function Notify(title, msg, duration)
-	local card = Instance.new("Frame", NotifHolder)
-	card.Size = UDim2.new(1, 0, 0, 52)
-	card.BackgroundColor3 = Color3.fromRGB(14, 14, 19)
-	card.BorderSizePixel = 0
-	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 6)
+	task.spawn(function()
+		local card = Instance.new("Frame", NotifHolder)
+		card.Size = UDim2.new(1, 0, 0, 50)
+		card.BackgroundColor3 = Color3.fromRGB(14, 14, 19)
+		card.BorderSizePixel = 0
+		Instance.new("UICorner", card).CornerRadius = UDim.new(0, 6)
 
-	local stroke = Instance.new("UIStroke", card)
-	stroke.Color = GetAccentColor()
-	stroke.Thickness = 1
+		local stroke = Instance.new("UIStroke", card)
+		stroke.Color = GetAccentColor()
+		stroke.Thickness = 1
 
-	local bar = Instance.new("Frame", card)
-	bar.Size = UDim2.new(0, 3, 1, -10)
-	bar.Position = UDim2.new(0, 5, 0, 5)
-	bar.BackgroundColor3 = GetAccentColor()
-	bar.BorderSizePixel = 0
-	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+		local bar = Instance.new("Frame", card)
+		bar.Size = UDim2.new(0, 3, 1, -10)
+		bar.Position = UDim2.new(0, 5, 0, 5)
+		bar.BackgroundColor3 = GetAccentColor()
+		bar.BorderSizePixel = 0
+		Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
 
-	local tLbl = Instance.new("TextLabel", card)
-	tLbl.Size = UDim2.new(1, -20, 0, 20)
-	tLbl.Position = UDim2.new(0, 15, 0, 5)
-	tLbl.BackgroundTransparency = 1
-	tLbl.Text = title
-	tLbl.TextColor3 = Color3.fromRGB(245, 245, 255)
-	tLbl.Font = Enum.Font.GothamBold
-	tLbl.TextSize = 12
-	tLbl.TextXAlignment = Enum.TextXAlignment.Left
+		local tLbl = Instance.new("TextLabel", card)
+		tLbl.Size = UDim2.new(1, -20, 0, 18)
+		tLbl.Position = UDim2.new(0, 14, 0, 5)
+		tLbl.BackgroundTransparency = 1
+		tLbl.Text = title
+		tLbl.TextColor3 = Color3.fromRGB(245, 245, 255)
+		tLbl.Font = Enum.Font.GothamBold
+		tLbl.TextSize = 12
+		tLbl.TextXAlignment = Enum.TextXAlignment.Left
 
-	local mLbl = Instance.new("TextLabel", card)
-	mLbl.Size = UDim2.new(1, -20, 0, 20)
-	mLbl.Position = UDim2.new(0, 15, 0, 25)
-	mLbl.BackgroundTransparency = 1
-	mLbl.Text = msg
-	mLbl.TextColor3 = Color3.fromRGB(170, 170, 185)
-	mLbl.Font = Enum.Font.Gotham
-	mLbl.TextSize = 11
-	mLbl.TextXAlignment = Enum.TextXAlignment.Left
+		local mLbl = Instance.new("TextLabel", card)
+		mLbl.Size = UDim2.new(1, -20, 0, 18)
+		mLbl.Position = UDim2.new(0, 14, 0, 24)
+		mLbl.BackgroundTransparency = 1
+		mLbl.Text = msg
+		mLbl.TextColor3 = Color3.fromRGB(170, 170, 185)
+		mLbl.Font = Enum.Font.Gotham
+		mLbl.TextSize = 11
+		mLbl.TextXAlignment = Enum.TextXAlignment.Left
 
-	task.delay(duration or 3, function()
+		task.wait(duration or 3)
 		if card and card.Parent then
-			TweenService:Create(card, TweenInfo.new(0.25), {BackgroundTransparency = 1}):Play()
-			task.wait(0.25)
 			card:Destroy()
 		end
 	end)
@@ -192,16 +193,12 @@ end
 
 -- Watermark
 local WatermarkFrame = Instance.new("Frame", ScreenGui)
-WatermarkFrame.Size = UDim2.new(0, 340, 0, 28)
+WatermarkFrame.Size = UDim2.new(0, 320, 0, 26)
 WatermarkFrame.Position = UDim2.new(0, 15, 0, 15)
 WatermarkFrame.BackgroundColor3 = Color3.fromRGB(13, 13, 18)
 WatermarkFrame.BorderSizePixel = 0
 WatermarkFrame.Visible = Config.Menu.Watermark
 Instance.new("UICorner", WatermarkFrame).CornerRadius = UDim.new(0, 5)
-
-local WmStroke = Instance.new("UIStroke", WatermarkFrame)
-WmStroke.Color = Color3.fromRGB(40, 38, 54)
-WmStroke.Thickness = 1
 
 local WmTopLine = Instance.new("Frame", WatermarkFrame)
 WmTopLine.Size = UDim2.new(1, 0, 0, 2)
@@ -212,7 +209,7 @@ local WmText = Instance.new("TextLabel", WatermarkFrame)
 WmText.Size = UDim2.new(1, -16, 1, 0)
 WmText.Position = UDim2.new(0, 8, 0, 0)
 WmText.BackgroundTransparency = 1
-WmText.Text = "xenoware.cc | kicia v3.5 | auto-load active"
+WmText.Text = "xenoware.cc | xeno v3.6 | rivals"
 WmText.TextColor3 = Color3.fromRGB(230, 230, 240)
 WmText.Font = Enum.Font.Code
 WmText.TextSize = 12
@@ -221,8 +218,8 @@ WmText.TextXAlignment = Enum.TextXAlignment.Left
 -- Főablak
 local MainFrame = Instance.new("Frame", ScreenGui)
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 700, 0, 480)
-MainFrame.Position = UDim2.new(0.5, -350, 0.5, -240)
+MainFrame.Size = UDim2.new(0, 680, 0, 460)
+MainFrame.Position = UDim2.new(0.5, -340, 0.5, -230)
 MainFrame.BackgroundColor3 = Color3.fromRGB(11, 11, 15)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
@@ -235,7 +232,7 @@ MainStroke.Thickness = 1.5
 
 -- Fejléc
 local Header = Instance.new("Frame", MainFrame)
-Header.Size = UDim2.new(1, 0, 0, 46)
+Header.Size = UDim2.new(1, 0, 0, 44)
 Header.BackgroundColor3 = Color3.fromRGB(15, 15, 21)
 Header.BorderSizePixel = 0
 Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 8)
@@ -250,17 +247,16 @@ local LogoText = Instance.new("TextLabel", Header)
 LogoText.Size = UDim2.new(0, 220, 1, 0)
 LogoText.Position = UDim2.new(0, 16, 0, 0)
 LogoText.BackgroundTransparency = 1
-LogoText.Text = "XENOWARE <font color='#914BFF'>V3.5</font>"
-LogoText.RichText = true
+LogoText.Text = "XENOWARE // XENO V3.6"
 LogoText.TextColor3 = Color3.fromRGB(245, 245, 255)
 LogoText.Font = Enum.Font.GothamBold
-LogoText.TextSize = 16
+LogoText.TextSize = 15
 LogoText.TextXAlignment = Enum.TextXAlignment.Left
 
 -- Tab Sáv
 local TabBar = Instance.new("Frame", Header)
-TabBar.Size = UDim2.new(0, 440, 0, 30)
-TabBar.Position = UDim2.new(1, -452, 0.5, -15)
+TabBar.Size = UDim2.new(0, 430, 0, 30)
+TabBar.Position = UDim2.new(1, -442, 0.5, -15)
 TabBar.BackgroundTransparency = 1
 
 local TabBarLayout = Instance.new("UIListLayout", TabBar)
@@ -270,8 +266,8 @@ TabBarLayout.Padding = UDim.new(0, 6)
 
 -- Tartalom
 local Body = Instance.new("Frame", MainFrame)
-Body.Size = UDim2.new(1, -24, 1, -60)
-Body.Position = UDim2.new(0, 12, 0, 52)
+Body.Size = UDim2.new(1, -24, 1, -58)
+Body.Position = UDim2.new(0, 12, 0, 50)
 Body.BackgroundTransparency = 1
 
 local AllPages = {}
@@ -279,7 +275,7 @@ local AllTabBtns = {}
 
 local function CreatePage(tabName)
 	local tBtn = Instance.new("TextButton", TabBar)
-	tBtn.Size = UDim2.new(0, 80, 1, 0)
+	tBtn.Size = UDim2.new(0, 78, 1, 0)
 	tBtn.BackgroundColor3 = Color3.fromRGB(21, 21, 29)
 	tBtn.Text = tabName
 	tBtn.TextColor3 = Color3.fromRGB(160, 160, 175)
@@ -318,10 +314,12 @@ local function CreatePage(tabName)
 	tBtn.MouseButton1Click:Connect(function()
 		for _, p in ipairs(AllPages) do p.Visible = false end
 		for _, b in ipairs(AllTabBtns) do
-			TweenService:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(21, 21, 29), TextColor3 = Color3.fromRGB(160, 160, 175)}):Play()
+			b.BackgroundColor3 = Color3.fromRGB(21, 21, 29)
+			b.TextColor3 = Color3.fromRGB(160, 160, 175)
 		end
 		page.Visible = true
-		TweenService:Create(tBtn, TweenInfo.new(0.15), {BackgroundColor3 = GetAccentColor(), TextColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+		tBtn.BackgroundColor3 = GetAccentColor()
+		tBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	end)
 
 	table.insert(AllPages, page)
@@ -342,7 +340,7 @@ local function CreateGroupbox(column, title)
 	stroke.Thickness = 1
 
 	local header = Instance.new("TextLabel", box)
-	header.Size = UDim2.new(1, -16, 0, 28)
+	header.Size = UDim2.new(1, -16, 0, 26)
 	header.Position = UDim2.new(0, 10, 0, 2)
 	header.BackgroundTransparency = 1
 	header.Text = string.upper(title)
@@ -353,7 +351,7 @@ local function CreateGroupbox(column, title)
 
 	local container = Instance.new("Frame", box)
 	container.Size = UDim2.new(1, -16, 0, 0)
-	container.Position = UDim2.new(0, 8, 0, 30)
+	container.Position = UDim2.new(0, 8, 0, 28)
 	container.AutomaticSize = Enum.AutomaticSize.Y
 	container.BackgroundTransparency = 1
 
@@ -384,21 +382,17 @@ local function AddToggle(group, text, default, callback)
 	box.Size = UDim2.new(0, 18, 0, 18)
 	box.Position = UDim2.new(1, -20, 0.5, -9)
 	box.BackgroundColor3 = default and GetAccentColor() or Color3.fromRGB(28, 28, 38)
-	box.Text = default and "✓" or ""
+	box.Text = default and "X" or ""
 	box.TextColor3 = Color3.fromRGB(255, 255, 255)
 	box.Font = Enum.Font.GothamBold
-	box.TextSize = 12
+	box.TextSize = 11
 	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
-
-	local s = Instance.new("UIStroke", box)
-	s.Color = Color3.fromRGB(50, 50, 68)
-	s.Thickness = 1
 
 	local state = default
 	box.MouseButton1Click:Connect(function()
 		state = not state
 		box.BackgroundColor3 = state and GetAccentColor() or Color3.fromRGB(28, 28, 38)
-		box.Text = state and "✓" or ""
+		box.Text = state and "X" or ""
 		callback(state)
 		if Config.Menu.AutoLoad then SaveConfig() end
 	end)
@@ -504,24 +498,8 @@ local function AddDropdown(group, text, options, default, callback)
 	end)
 end
 
-local function AddButton(group, text, callback)
-	local btn = Instance.new("TextButton", group)
-	btn.Size = UDim2.new(1, 0, 0, 28)
-	btn.BackgroundColor3 = Color3.fromRGB(26, 26, 38)
-	btn.Text = text
-	btn.TextColor3 = Color3.fromRGB(235, 235, 245)
-	btn.Font = Enum.Font.GothamSemibold
-	btn.TextSize = 12
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
-	local s = Instance.new("UIStroke", btn)
-	s.Color = GetAccentColor()
-	s.Thickness = 1
-
-	btn.MouseButton1Click:Connect(callback)
-end
-
 -- ==========================================
--- 3. FÜLEK ÉS MODULOK FELÉPÍTÉSE
+-- 4. FÜLEK ÉS MODULOK FELÉPÍTÉSE
 -- ==========================================
 local AimPage, AimL, AimR, AimBtn = CreatePage("Legit")
 local RagePage, RageL, RageR, _ = CreatePage("Rage")
@@ -533,11 +511,9 @@ AimPage.Visible = true
 AimBtn.BackgroundColor3 = GetAccentColor()
 AimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 
--- LEGIT TAB (Aimbot & Silent Aim)
-local AimMain = CreateGroupbox(AimL, "Aimbot & Silent Aim")
-AddToggle(AimMain, "Camera Aimbot", Config.Aimbot.Enabled, function(v) Config.Aimbot.Enabled = v end)
-AddToggle(AimMain, "Silent Aim (FOV-n belül)", Config.Aimbot.SilentAim, function(v) Config.Aimbot.SilentAim = v end)
-AddSlider(AimMain, "Silent Aim Találati Esély %", 10, 100, Config.Aimbot.SilentHitChance, 0, function(v) Config.Aimbot.SilentHitChance = v end)
+-- LEGIT TAB
+local AimMain = CreateGroupbox(AimL, "Aimbot Beállítások")
+AddToggle(AimMain, "Aimbot Engedélyezése", Config.Aimbot.Enabled, function(v) Config.Aimbot.Enabled = v end)
 AddToggle(AimMain, "Csak Jobb Klikkre (Hold RMB)", Config.Aimbot.HoldRMB, function(v) Config.Aimbot.HoldRMB = v end)
 AddToggle(AimMain, "Wall Check (Falellenőrzés)", Config.Aimbot.WallCheck, function(v) Config.Aimbot.WallCheck = v end)
 AddToggle(AimMain, "Team Check (Csak Ellenség)", Config.Aimbot.TeamCheck, function(v) Config.Aimbot.TeamCheck = v end)
@@ -545,23 +521,22 @@ AddDropdown(AimMain, "Célzott Testrész", {"Head", "HumanoidRootPart", "UpperTo
 
 local AimTune = CreateGroupbox(AimR, "Pontosság & FOV")
 AddToggle(AimTune, "FOV Kör Mutatása", Config.Aimbot.ShowFOV, function(v) Config.Aimbot.ShowFOV = v end)
-AddToggle(AimTune, "Kitöltött FOV Kör", Config.Aimbot.FOVFilled, function(v) Config.Aimbot.FOVFilled = v end)
 AddSlider(AimTune, "FOV Sugár", 30, 500, Config.Aimbot.FOV, 0, function(v) Config.Aimbot.FOV = v end)
 AddSlider(AimTune, "Smoothness (Simaság)", 0.05, 1.0, Config.Aimbot.Smoothness, 2, function(v) Config.Aimbot.Smoothness = v end)
 AddSlider(AimTune, "Prediction (Előretartás)", 0.00, 0.25, Config.Aimbot.Prediction, 3, function(v) Config.Aimbot.Prediction = v end)
 
--- RAGE TAB (Csak Enemy Ragebot + Auto-Fire Config)
+-- RAGE TAB
 local RageMain = CreateGroupbox(RageL, "Ragebot (Csak Ellenségre)")
 AddToggle(RageMain, "Ragebot Bekapcsolása", Config.Ragebot.Enabled, function(v)
 	Config.Ragebot.Enabled = v
 	if not v then lockedTarget = nil end
-	Notify("Ragebot", v and "Aktív - Kizárólag ellenségek célzása" or "Kikapcsolva", 2)
+	Notify("Ragebot", v and "Aktív - Ellenségek célzása" or "Kikapcsolva", 2)
 end)
 AddDropdown(RageMain, "Követési Mód", {"Above", "Behind", "Orbit"}, Config.Ragebot.Mode, function(v) Config.Ragebot.Mode = v end)
 AddDropdown(RageMain, "Célpont Prioritás", {"Closest", "LowestHP"}, Config.Ragebot.TargetMode, function(v) Config.Ragebot.TargetMode = v end)
-AddToggle(RageMain, "Noclip (Falakon Átmenés)", Config.Ragebot.Noclip, function(v) Config.Ragebot.Noclip = v end)
+AddToggle(RageMain, "Noclip", Config.Ragebot.Noclip, function(v) Config.Ragebot.Noclip = v end)
 
-local RageFire = CreateGroupbox(RageR, "Auto-Fire & Pozíció Config")
+local RageFire = CreateGroupbox(RageR, "Auto-Fire & Pozíció")
 AddToggle(RageFire, "Auto-Fire (Automata Lövés)", Config.Ragebot.AutoFire, function(v) Config.Ragebot.AutoFire = v end)
 AddSlider(RageFire, "Auto-Fire Késleltetés (mp)", 0.01, 0.50, Config.Ragebot.FireDelay, 2, function(v) Config.Ragebot.FireDelay = v end)
 AddSlider(RageFire, "Magasság Felette (Above Y)", 1, 15, Config.Ragebot.DistanceY, 1, function(v) Config.Ragebot.DistanceY = v end)
@@ -569,23 +544,20 @@ AddSlider(RageFire, "Távolság Mögötte (Behind Z)", 2, 12, Config.Ragebot.Dis
 AddSlider(RageFire, "Orbit Sebesség", 1, 25, Config.Ragebot.OrbitSpeed, 1, function(v) Config.Ragebot.OrbitSpeed = v end)
 AddSlider(RageFire, "Orbit Sugár", 2, 12, Config.Ragebot.OrbitRadius, 1, function(v) Config.Ragebot.OrbitRadius = v end)
 
--- VISUALS TAB (ESP & Client Weapon Visuals)
-local VisMain = CreateGroupbox(VisL, "Player ESP (Csak Ellenség)")
-AddToggle(VisMain, "Master ESP", Config.Visuals.Enabled, function(v) Config.Visuals.Enabled = v end)
-AddToggle(VisMain, "2D Box ESP", Config.Visuals.Boxes, function(v) Config.Visuals.Boxes = v end)
-AddToggle(VisMain, "Játékos Nevek", Config.Visuals.Names, function(v) Config.Visuals.Names = v end)
-AddToggle(VisMain, "Távolság Mutatása", Config.Visuals.Distance, function(v) Config.Visuals.Distance = v end)
-AddToggle(VisMain, "Életerő Csík", Config.Visuals.HealthBar, function(v) Config.Visuals.HealthBar = v end)
-AddToggle(VisMain, "Tracers (Vonalak)", Config.Visuals.Tracers, function(v) Config.Visuals.Tracers = v end)
+-- VISUALS TAB (Highlight-alapú ESP, ami Xeno alatt 100%-osan működik!)
+local VisMain = CreateGroupbox(VisL, "Player ESP (Xeno-Safe)")
+AddToggle(VisMain, "Master ESP (Highlight + Név)", Config.Visuals.Enabled, function(v) Config.Visuals.Enabled = v end)
+AddToggle(VisMain, "Ellenség Körvonal (Chams)", Config.Visuals.Boxes, function(v) Config.Visuals.Boxes = v end)
+AddToggle(VisMain, "Játékos Nevek & HP", Config.Visuals.Names, function(v) Config.Visuals.Names = v end)
 
-local VisSkin = CreateGroupbox(VisR, "Fegyver Kinézet (Client Chams)")
+local VisSkin = CreateGroupbox(VisR, "Fegyver Kinézet")
 AddToggle(VisSkin, "Fegyver Neon / Chams", Config.Visuals.WeaponChams, function(v) Config.Visuals.WeaponChams = v end)
 AddDropdown(VisSkin, "Fegyver Anyag", {"Neon", "ForceField", "Glass"}, Config.Visuals.WeaponMaterial, function(v) Config.Visuals.WeaponMaterial = v end)
 
 -- MISC TAB
-local MiscMove = CreateGroupbox(MiscL, "Mozgás Módosítók")
+local MiscMove = CreateGroupbox(MiscL, "Mozgás")
 AddToggle(MiscMove, "Speed Hack", Config.Misc.SpeedEnabled, function(v) Config.Misc.SpeedEnabled = v end)
-AddSlider(MiscMove, "Futási Sebesség", 16, 100, Config.Misc.WalkSpeed, 0, function(v) Config.Misc.WalkSpeed = v end)
+AddSlider(MiscMove, "Sebesség", 16, 100, Config.Misc.WalkSpeed, 0, function(v) Config.Misc.WalkSpeed = v end)
 AddToggle(MiscMove, "JumpPower Hack", Config.Misc.JumpEnabled, function(v) Config.Misc.JumpEnabled = v end)
 AddSlider(MiscMove, "Ugrási Erő", 50, 180, Config.Misc.JumpPower, 0, function(v) Config.Misc.JumpPower = v end)
 
@@ -593,12 +565,13 @@ local MiscAA = CreateGroupbox(MiscR, "Anti-Aim")
 AddToggle(MiscAA, "Spinbot", Config.Misc.Spinbot, function(v) Config.Misc.Spinbot = v end)
 AddSlider(MiscAA, "Pörgési Sebesség", 5, 60, Config.Misc.SpinSpeed, 0, function(v) Config.Misc.SpinSpeed = v end)
 
--- SETTINGS TAB (Auto-Load & Config Manager)
+-- SETTINGS TAB
 local SetMenu = CreateGroupbox(SetL, "Menü & Keybind")
 AddToggle(SetMenu, "Watermark Mutatása", Config.Menu.Watermark, function(v)
 	Config.Menu.Watermark = v
 	WatermarkFrame.Visible = v
 end)
+AddToggle(SetMenu, "Auto-Save & Auto-Load", Config.Menu.AutoLoad, function(v) Config.Menu.AutoLoad = v end)
 
 local KeyRow = Instance.new("Frame", SetMenu)
 KeyRow.Size = UDim2.new(1, 0, 0, 28)
@@ -627,46 +600,19 @@ KeyBtn.MouseButton1Click:Connect(function()
 	KeyBtn.Text = "Nyomj gombot..."
 end)
 
-local SetCfg = CreateGroupbox(SetR, "Auto-Load & Konfiguráció")
-AddToggle(SetCfg, "Auto-Save & Auto-Load", Config.Menu.AutoLoad, function(v) Config.Menu.AutoLoad = v end)
-AddButton(SetCfg, "Konfiguráció Mentése Most", function()
-	SaveConfig()
-	Notify("Config", "Beállítások elmentve!", 2)
-end)
-AddButton(SetCfg, "Konfiguráció Betöltése", function()
-	LoadConfig()
-	Notify("Config", "Mentett beállítások betöltve!", 2)
-end)
-
 -- ==========================================
--- 4. SZIGORÚ ELLENSÉG-ELLENŐRZÉS (ENEMY ONLY)
+-- 5. ELLENSÉG-ELLENŐRZÉS ÉS CÉLZÁS
 -- ==========================================
 local function IsEnemy(player)
 	if not player or player == LocalPlayer then return false end
-	
-	-- 1. Csapat ellenőrzés (Roblox Team rendszer)
-	if player.Team ~= nil and LocalPlayer.Team ~= nil then
+	if Config.Aimbot.TeamCheck and player.Team ~= nil and LocalPlayer.Team ~= nil then
 		if player.Team == LocalPlayer.Team then return false end
 	end
-	if player.TeamColor ~= nil and LocalPlayer.TeamColor ~= nil then
-		if player.Team == LocalPlayer.Team and player.Team ~= nil then return false end
-	end
-
-	-- 2. Karakter és életerő ellenőrzés
 	local char = player.Character
 	if not char or not char.Parent then return false end
-	
-	-- Rivals specifikus csapattárs jelzők (Highlight / Billboard / Attribute)
-	if char:GetAttribute("Team") and LocalPlayer.Character and LocalPlayer.Character:GetAttribute("Team") then
-		if char:GetAttribute("Team") == LocalPlayer.Character:GetAttribute("Team") then
-			return false
-		end
-	end
-
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	if not hum or not hrp or hum.Health <= 0 then return false end
-
 	return true
 end
 
@@ -731,48 +677,21 @@ local function FindRageEnemy()
 	return bestChar
 end
 
--- ==========================================
--- 5. SILENT AIM HOOK (Ha az executor támogatja)
--- ==========================================
-if hookmetamethod and getnamecallmethod and checkcaller then
-	local oldNamecall
-	oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-		local method = getnamecallmethod()
-		local args = {...}
-
-		if not checkcaller() and Config.Aimbot.SilentAim and self == workspace and method == "Raycast" then
-			if math.random(1, 100) <= Config.Aimbot.SilentHitChance then
-				local targetPart = GetFOVTarget()
-				if targetPart then
-					local origin = args[1]
-					local vel = targetPart.AssemblyLinearVelocity or Vector3.zero
-					local predPos = targetPart.Position + (vel * Config.Aimbot.Prediction)
-					args[2] = (predPos - origin).Unit * 1000
-					return oldNamecall(self, unpack(args))
-				end
-			end
-		end
-
-		return oldNamecall(self, ...)
-	end)
-end
+-- Biztonságos FOV Kör (GUI alapú, így Xeno alatt sem fagy le, ha nincs Drawing API)
+local FOVGuiCircle = Instance.new("Frame", ScreenGui)
+FOVGuiCircle.Name = "FOVCircle"
+FOVGuiCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+FOVGuiCircle.BackgroundTransparency = 1
+FOVGuiCircle.Size = UDim2.new(0, Config.Aimbot.FOV * 2, 0, Config.Aimbot.FOV * 2)
+FOVGuiCircle.Visible = false
+Instance.new("UICorner", FOVGuiCircle).CornerRadius = UDim.new(1, 0)
+local FOVStroke = Instance.new("UIStroke", FOVGuiCircle)
+FOVStroke.Color = GetAccentColor()
+FOVStroke.Thickness = 1.5
 
 -- ==========================================
--- 6. FŐ FIZIKAI & VIZUÁLIS CIKLUSOK
+-- 6. FŐ CIKLUSOK
 -- ==========================================
-local FOVCircle = Drawing.new("Circle")
-FOVCircle.Thickness = 1.5
-FOVCircle.Color = GetAccentColor()
-FOVCircle.Visible = true
-
-local ESPCache = {}
-Players.PlayerRemoving:Connect(function(plr)
-	if ESPCache[plr] then
-		for _, d in pairs(ESPCache[plr]) do pcall(function() d:Remove() end) end
-		ESPCache[plr] = nil
-	end
-end)
-
 RunService.Heartbeat:Connect(function(dt)
 	local myChar = LocalPlayer.Character
 	local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
@@ -791,7 +710,7 @@ RunService.Heartbeat:Connect(function(dt)
 		myHrp.CFrame = CFrame.new(myHrp.Position) * CFrame.Angles(0, math.rad(spinAngle), 0)
 	end
 
-	-- RAGEBOT (Szigorúan csak élő ellenségre megy!)
+	-- RAGEBOT
 	if Config.Ragebot.Enabled and myChar and myHrp then
 		if Config.Ragebot.Noclip then
 			for _, part in ipairs(myChar:GetDescendants()) do
@@ -799,7 +718,6 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 
-		-- Ellenőrizzük, hogy a befogott célpont még mindig ellenség-e és él-e
 		local lockedPlr = lockedTarget and Players:GetPlayerFromCharacter(lockedTarget)
 		if not lockedTarget or not lockedTarget.Parent or (lockedPlr and not IsEnemy(lockedPlr)) then
 			lockedTarget = FindRageEnemy()
@@ -823,17 +741,17 @@ RunService.Heartbeat:Connect(function(dt)
 				)
 			end
 
-			myHrp.AssemblyLinearVelocity = Vector3.zero
-			myHrp.AssemblyAngularVelocity = Vector3.zero
+			pcall(function()
+				myHrp.AssemblyLinearVelocity = Vector3.zero
+			end)
 			myChar:PivotTo(CFrame.new(targetPos, enemyHead.Position))
 			Camera.CFrame = CFrame.new(Camera.CFrame.Position, enemyHead.Position)
 
-			-- Auto-Fire késleltetéssel
 			if Config.Ragebot.AutoFire and (tick() - lastShotTime >= Config.Ragebot.FireDelay) then
 				lastShotTime = tick()
-				if mouse1click then
-					mouse1click()
-				end
+				pcall(function()
+					if mouse1click then mouse1click() end
+				end)
 			end
 		end
 	end
@@ -841,28 +759,32 @@ end)
 
 RunService.RenderStepped:Connect(function()
 	local mousePos = UserInputService:GetMouseLocation()
-	FOVCircle.Position = mousePos
-	FOVCircle.Radius = Config.Aimbot.FOV
-	FOVCircle.Filled = Config.Aimbot.FOVFilled
-	FOVCircle.Transparency = Config.Aimbot.FOVFilled and 0.15 or 1
-	FOVCircle.Visible = Config.Aimbot.ShowFOV and (Config.Aimbot.Enabled or Config.Aimbot.SilentAim)
+	FOVGuiCircle.Position = UDim2.new(0, mousePos.X, 0, mousePos.Y)
+	FOVGuiCircle.Size = UDim2.new(0, Config.Aimbot.FOV * 2, 0, Config.Aimbot.FOV * 2)
+	FOVGuiCircle.Visible = Config.Aimbot.ShowFOV and Config.Aimbot.Enabled
 
-	-- Camera Aimbot
+	-- Aimbot
 	if Config.Aimbot.Enabled and not Config.Ragebot.Enabled then
 		local canAim = not Config.Aimbot.HoldRMB or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 		if canAim then
 			local targetPart = GetFOVTarget()
 			if targetPart then
-				local vel = targetPart.AssemblyLinearVelocity or Vector3.zero
+				local vel = Vector3.zero
+				pcall(function() vel = targetPart.AssemblyLinearVelocity end)
 				local predPos = targetPart.Position + (vel * Config.Aimbot.Prediction)
 				local screenPos, onScreen = Camera:WorldToViewportPoint(predPos)
 
 				if onScreen then
-					if mousemoverel then
-						local dx = (screenPos.X - mousePos.X) * Config.Aimbot.Smoothness
-						local dy = (screenPos.Y - mousePos.Y) * Config.Aimbot.Smoothness
-						mousemoverel(dx, dy)
-					else
+					local moved = false
+					pcall(function()
+						if mousemoverel then
+							local dx = (screenPos.X - mousePos.X) * Config.Aimbot.Smoothness
+							local dy = (screenPos.Y - mousePos.Y) * Config.Aimbot.Smoothness
+							mousemoverel(dx, dy)
+							moved = true
+						end
+					end)
+					if not moved then
 						local cf = CFrame.new(Camera.CFrame.Position, predPos)
 						Camera.CFrame = Camera.CFrame:Lerp(cf, Config.Aimbot.Smoothness)
 					end
@@ -871,7 +793,7 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- Client Weapon Chams (Viewmodel színezés)
+	-- Weapon Chams
 	if Config.Visuals.WeaponChams then
 		for _, obj in ipairs(Camera:GetDescendants()) do
 			if obj:IsA("BasePart") and not obj.Parent:FindFirstChildOfClass("Humanoid") then
@@ -881,70 +803,53 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- ESP (Kizárólag ellenségekre)
-	local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	-- Xeno-Safe Highlight & Billboard ESP
 	for _, player in ipairs(Players:GetPlayers()) do
-		if Config.Visuals.Enabled and IsEnemy(player) then
-			local char = player.Character
-			local hrp = char:FindFirstChild("HumanoidRootPart")
-			local hum = char:FindFirstChildOfClass("Humanoid")
-			local pos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+		local char = player.Character
+		if char then
+			local existingHL = char:FindFirstChild("XenowareHL")
+			local head = char:FindFirstChild("Head")
+			local existingBB = head and head:FindFirstChild("XenowareBB")
 
-			if onScreen and pos.Z > 0 then
-				if not ESPCache[player] then
-					ESPCache[player] = {
-						Box = Drawing.new("Square"),
-						Name = Drawing.new("Text"),
-						Health = Drawing.new("Line"),
-						Tracer = Drawing.new("Line")
-					}
-					ESPCache[player].Box.Thickness = 1.5
-					ESPCache[player].Box.Filled = false
-					ESPCache[player].Name.Size = 13
-					ESPCache[player].Name.Center = true
-					ESPCache[player].Name.Outline = true
-					ESPCache[player].Health.Thickness = 2
-					ESPCache[player].Tracer.Thickness = 1
+			if Config.Visuals.Enabled and IsEnemy(player) then
+				if Config.Visuals.Boxes then
+					if not existingHL then
+						local hl = Instance.new("Highlight", char)
+						hl.Name = "XenowareHL"
+						hl.FillColor = GetAccentColor()
+						hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+						hl.FillTransparency = 0.5
+					end
+				elseif existingHL then
+					existingHL:Destroy()
 				end
 
-				local esp = ESPCache[player]
-				local h = math.clamp(2200 / pos.Z, 12, 420)
-				local w = h * 0.6
-				local tl = Vector2.new(pos.X - w / 2, pos.Y - h / 2)
+				if Config.Visuals.Names and head then
+					if not existingBB then
+						local bb = Instance.new("BillboardGui", head)
+						bb.Name = "XenowareBB"
+						bb.Size = UDim2.new(0, 120, 0, 30)
+						bb.StudsOffset = Vector3.new(0, 2.5, 0)
+						bb.AlwaysOnTop = true
 
-				esp.Box.Visible = Config.Visuals.Boxes
-				esp.Box.Color = GetAccentColor()
-				esp.Box.Size = Vector2.new(w, h)
-				esp.Box.Position = tl
-
-				local distStr = ""
-				if Config.Visuals.Distance and myHrp then
-					distStr = string.format(" [%dm]", math.floor((myHrp.Position - hrp.Position).Magnitude))
+						local txt = Instance.new("TextLabel", bb)
+						txt.Name = "Info"
+						txt.Size = UDim2.new(1, 0, 1, 0)
+						txt.BackgroundTransparency = 1
+						txt.TextColor3 = Color3.fromRGB(255, 255, 255)
+						txt.TextStrokeTransparency = 0
+						txt.Font = Enum.Font.Code
+						txt.TextSize = 12
+					end
+					local hum = char:FindFirstChildOfClass("Humanoid")
+					local hp = hum and math.floor(hum.Health) or 0
+					head.XenowareBB.Info.Text = string.format("%s [%d HP]", player.Name, hp)
+				elseif existingBB then
+					existingBB:Destroy()
 				end
-
-				esp.Name.Visible = Config.Visuals.Names
-				esp.Name.Text = player.Name .. distStr
-				esp.Name.Color = Color3.fromRGB(255, 255, 255)
-				esp.Name.Position = Vector2.new(pos.X, tl.Y - 16)
-
-				local hpPct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
-				esp.Health.Visible = Config.Visuals.HealthBar
-				esp.Health.Color = Color3.fromHSV(hpPct * 0.33, 1, 1)
-				esp.Health.From = Vector2.new(tl.X - 5, tl.Y + h)
-				esp.Health.To = Vector2.new(tl.X - 5, tl.Y + h - (h * hpPct))
-
-				esp.Tracer.Visible = Config.Visuals.Tracers
-				esp.Tracer.Color = GetAccentColor()
-				esp.Tracer.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
-				esp.Tracer.To = Vector2.new(pos.X, tl.Y + h)
 			else
-				if ESPCache[player] then
-					for _, d in pairs(ESPCache[player]) do d.Visible = false end
-				end
-			end
-		else
-			if ESPCache[player] then
-				for _, d in pairs(ESPCache[player]) do d.Visible = false end
+				if existingHL then existingHL:Destroy() end
+				if existingBB then existingBB:Destroy() end
 			end
 		end
 	end
@@ -966,4 +871,4 @@ UserInputService.InputBegan:Connect(function(input, gpe)
 	end
 end)
 
-Notify("Xenoware v3.5", "Auto-Load kész! Nyitás: " .. Config.Menu.ToggleKey, 4)
+Notify("Xenoware Xeno v3.6", "Betöltve! Nyitás: " .. Config.Menu.ToggleKey, 4)
