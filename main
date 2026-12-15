@@ -1,13 +1,14 @@
 --[[
     XENOWARE // UNNAMED ENHANCEMENTS (UE) EDITION
     Target: Rivals (Xeno Executor Safe)
-    Features: UE Minimalist Dark UI, CFrame Speed Boost, Hitbox Expander, Micro-Silent Aim, Client Weapon Wraps, Ragebot
+    Features: Client-Side Unlock All, Weapon Skin Swapper, UE Dark UI, CFrame Speed Boost, Hitbox Expander, Micro-Silent Aim, Ragebot
 ]]
 
 local UserInputService = game:GetService("UserInputService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
@@ -55,7 +56,7 @@ local Config = {
 	},
 	Rage = {
 		Ragebot = false,
-		Mode = "Above", -- "Above", "Behind", "Orbit"
+		Mode = "Above",
 		AutoFire = false,
 		FireDelay = 0.05,
 		DistanceY = 5.5,
@@ -75,8 +76,9 @@ local Config = {
 		ESP = false,
 		Chams = true,
 		Names = true,
+		UnlockAllClient = false,
 		WeaponWrap = false,
-		WrapPreset = "Neon Purple" -- "Neon Purple", "Gold Foil", "Glacier Ice", "Crimson ForceField"
+		WrapPreset = "Neon Purple"
 	}
 }
 
@@ -118,7 +120,63 @@ local lastShotTime = 0
 local listeningForKey = false
 
 -- ==========================================
--- 3. UNNAMED ENHANCEMENTS (UE) UI ENGINE
+-- 3. CLIENT-SIDED UNLOCK ALL FUNKCIÓ
+-- ==========================================
+local function ApplyClientUnlockAll()
+	if not Config.Visuals.UnlockAllClient then return end
+
+	pcall(function()
+		-- 1. LocalPlayer attribútumok és adatmappák feloldása
+		for attrName, attrVal in pairs(LocalPlayer:GetAttributes()) do
+			if type(attrVal) == "boolean" and attrVal == false then
+				local lower = string.lower(attrName)
+				if string.find(lower, "unlock") or string.find(lower, "own") or string.find(lower, "skin") or string.find(lower, "wrap") or string.find(lower, "weapon") then
+					LocalPlayer:SetAttribute(attrName, true)
+				end
+			end
+		end
+
+		for _, desc in ipairs(LocalPlayer:GetDescendants()) do
+			if desc:IsA("BoolValue") and desc.Value == false then
+				local lower = string.lower(desc.Name)
+				if string.find(lower, "unlock") or string.find(lower, "own") or string.find(lower, "has") or string.find(lower, "equip") then
+					desc.Value = true
+				end
+			elseif desc:IsA("IntValue") or desc:IsA("NumberValue") then
+				local lower = string.lower(desc.Name)
+				if string.find(lower, "owned") or string.find(lower, "count") or string.find(lower, "amount") then
+					if desc.Value <= 0 then
+						desc.Value = 1
+					end
+				end
+			end
+
+			-- GUI lakat ikonok és zárolt gombok feloldása a PlayerGui-ban
+			if desc:IsA("GuiObject") then
+				local lower = string.lower(desc.Name)
+				if string.find(lower, "lock") or string.find(lower, "locked") then
+					desc.Visible = false
+				end
+			end
+		end
+
+		-- 2. ReplicatedStorage fegyver/skin modulok kliensoldali attribútumainak átírása
+		for _, item in ipairs(ReplicatedStorage:GetDescendants()) do
+			if item:GetAttribute("Unlocked") == false then
+				item:SetAttribute("Unlocked", true)
+			end
+			if item:GetAttribute("Owned") == false then
+				item:SetAttribute("Owned", true)
+			end
+			if item:GetAttribute("Locked") == true then
+				item:SetAttribute("Locked", false)
+			end
+		end
+	end)
+end
+
+-- ==========================================
+-- 4. UNNAMED ENHANCEMENTS (UE) UI ENGINE
 -- ==========================================
 local Palette = {
 	Bg = Color3.fromRGB(10, 10, 12),
@@ -126,7 +184,7 @@ local Palette = {
 	Section = Color3.fromRGB(15, 15, 19),
 	Element = Color3.fromRGB(20, 20, 25),
 	Border = Color3.fromRGB(34, 34, 42),
-	Accent = Color3.fromRGB(115, 135, 255), -- UE Hideg Kék-Lila
+	Accent = Color3.fromRGB(115, 135, 255),
 	Text = Color3.fromRGB(235, 235, 240),
 	Muted = Color3.fromRGB(135, 135, 148)
 }
@@ -137,9 +195,9 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = parentGui
 
--- UE Watermark (Bal felső sarok)
+-- UE Watermark
 local Watermark = Instance.new("Frame", ScreenGui)
-Watermark.Size = UDim2.new(0, 285, 0, 24)
+Watermark.Size = UDim2.new(0, 295, 0, 24)
 Watermark.Position = UDim2.new(0, 12, 0, 12)
 Watermark.BackgroundColor3 = Palette.Bg
 Watermark.BorderSizePixel = 0
@@ -181,7 +239,7 @@ local MainStroke = Instance.new("UIStroke", Main)
 MainStroke.Color = Palette.Border
 MainStroke.Thickness = 1
 
--- Bal oldali navigációs sáv (UE Sidebar)
+-- Bal oldali navigáció
 local Sidebar = Instance.new("Frame", Main)
 Sidebar.Size = UDim2.new(0, 150, 1, 0)
 Sidebar.BackgroundColor3 = Palette.Sidebar
@@ -222,7 +280,7 @@ TabList.BackgroundTransparency = 1
 local TabLayout = Instance.new("UIListLayout", TabList)
 TabLayout.Padding = UDim.new(0, 4)
 
--- Jobb oldali tartalom terület
+-- Tartalom terület
 local Content = Instance.new("Frame", Main)
 Content.Size = UDim2.new(1, -166, 1, -16)
 Content.Position = UDim2.new(0, 158, 0, 8)
@@ -454,7 +512,7 @@ local function AddDropdown(section, text, options, default, callback)
 end
 
 -- ==========================================
--- 4. FÜLEK ÉS FUNKCIÓK FELÉPÍTÉSE
+-- 5. FÜLEK ÉS FUNKCIÓK FELÉPÍTÉSE
 -- ==========================================
 local CombatPage, CombatBtn, CombatInd = CreateTab("Combat")
 local RagePage, _, _ = CreateTab("Rage & Hitbox")
@@ -467,7 +525,7 @@ CombatBtn.BackgroundColor3 = Palette.Element
 CombatBtn.TextColor3 = Palette.Text
 CombatInd.Visible = true
 
--- COMBAT TAB (Aimbot & Silent Snap)
+-- COMBAT TAB
 local AimSec = CreateSection(CombatPage, "aimbot & silent assist")
 AddToggle(AimSec, "camera aimbot", Config.Legit.Aimbot, function(v) Config.Legit.Aimbot = v end)
 AddToggle(AimSec, "silent snap (lövésre ráfordít)", Config.Legit.SilentSnap, function(v) Config.Legit.SilentSnap = v end)
@@ -498,7 +556,7 @@ AddToggle(HbSec, "hitbox expander enabled", Config.Rage.HitboxExpander, function
 AddSlider(HbSec, "enemy head/hitbox size", 2, 18, Config.Rage.HitboxSize, 1, function(v) Config.Rage.HitboxSize = v end)
 AddSlider(HbSec, "hitbox transparency", 0.1, 1.0, Config.Rage.HitboxTransparency, 2, function(v) Config.Rage.HitboxTransparency = v end)
 
--- MOVEMENT TAB (Működő Speed Boost)
+-- MOVEMENT TAB
 local SpeedSec = CreateSection(MovePage, "speed & jump bypass")
 AddToggle(SpeedSec, "cframe speed boost (working)", Config.Movement.CFrameSpeed, function(v) Config.Movement.CFrameSpeed = v end)
 AddSlider(SpeedSec, "speed boost power", 0.10, 2.50, Config.Movement.SpeedMultiplier, 2, function(v) Config.Movement.SpeedMultiplier = v end)
@@ -509,10 +567,14 @@ local AaSec = CreateSection(MovePage, "anti-aim")
 AddToggle(AaSec, "spinbot", Config.Movement.Spinbot, function(v) Config.Movement.Spinbot = v end)
 AddSlider(AaSec, "spin speed", 5, 60, Config.Movement.SpinSpeed, 0, function(v) Config.Movement.SpinSpeed = v end)
 
--- SKINS & VISUALS TAB
-local SkinSec = CreateSection(VisPage, "weapon skin changer (client wraps)")
-AddToggle(SkinSec, "custom weapon skin/wrap", Config.Visuals.WeaponWrap, function(v) Config.Visuals.WeaponWrap = v end)
-AddDropdown(SkinSec, "skin preset", {"Neon Purple", "Gold Foil", "Glacier Ice", "Crimson ForceField"}, Config.Visuals.WrapPreset, function(v) Config.Visuals.WrapPreset = v end)
+-- SKINS & VISUALS TAB (Client Unlock All + Viewmodel Wraps)
+local SkinSec = CreateSection(VisPage, "skin changer & client unlock all")
+AddToggle(SkinSec, "unlock all (client-sided)", Config.Visuals.UnlockAllClient, function(v)
+	Config.Visuals.UnlockAllClient = v
+	if v then ApplyClientUnlockAll() end
+end)
+AddToggle(SkinSec, "custom weapon wrap (viewmodel)", Config.Visuals.WeaponWrap, function(v) Config.Visuals.WeaponWrap = v end)
+AddDropdown(SkinSec, "wrap preset", {"Neon Purple", "Gold Foil", "Glacier Ice", "Crimson ForceField"}, Config.Visuals.WrapPreset, function(v) Config.Visuals.WrapPreset = v end)
 
 local EspSec = CreateSection(VisPage, "enemy visuals")
 AddToggle(EspSec, "master esp", Config.Visuals.ESP, function(v) Config.Visuals.ESP = v end)
@@ -555,7 +617,7 @@ KeyBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==========================================
--- 5. LOGIKA (SPEED, HITBOX, SILENT SNAP, SKINS)
+-- 6. LOGIKA (SPEED, HITBOX, SILENT SNAP, UNLOCK ALL)
 -- ==========================================
 local function IsEnemy(player)
 	if not player or player == LocalPlayer then return false end
@@ -634,7 +696,6 @@ local FOVStroke = Instance.new("UIStroke", FOVCircle)
 FOVStroke.Color = Palette.Accent
 FOVStroke.Thickness = 1.2
 
--- Silent Snap (Bal klikk pillanatában azonnal a fejre pattintja a lövést, majd visszatér)
 UserInputService.InputBegan:Connect(function(input, gpe)
 	if listeningForKey and input.UserInputType == Enum.UserInputType.Keyboard then
 		Config.Menu.ToggleKey = input.KeyCode.Name
@@ -648,7 +709,6 @@ UserInputService.InputBegan:Connect(function(input, gpe)
 		Main.Visible = not Main.Visible
 	end
 
-	-- Silent Snap lövéskor
 	if not gpe and input.UserInputType == Enum.UserInputType.MouseButton1 and Config.Legit.SilentSnap and not Config.Rage.Ragebot then
 		local target = GetFOVTarget()
 		if target then
@@ -664,13 +724,13 @@ UserInputService.InputBegan:Connect(function(input, gpe)
 	end
 end)
 
--- Fizikai Ciklus (CFrame Speed, Hitbox Expander, Ragebot)
+-- Fizikai Ciklus
 RunService.Heartbeat:Connect(function(dt)
 	local myChar = LocalPlayer.Character
 	local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
 	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
 
-	-- 1. MŰKÖDŐ CFRAME SPEED BOOST (Anti-cheat bypass)
+	-- CFrame Speed Boost
 	if Config.Movement.CFrameSpeed and myHrp and myHum and not Config.Rage.Ragebot then
 		if myHum.MoveDirection.Magnitude > 0 then
 			myHrp.CFrame = myHrp.CFrame + (myHum.MoveDirection * Config.Movement.SpeedMultiplier)
@@ -687,7 +747,7 @@ RunService.Heartbeat:Connect(function(dt)
 		myHrp.CFrame = CFrame.new(myHrp.Position) * CFrame.Angles(0, math.rad(spinAngle), 0)
 	end
 
-	-- 2. HITBOX EXPANDER (Ellenségek fejének felnagyítása)
+	-- Hitbox Expander
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player ~= LocalPlayer and player.Character then
 			local head = player.Character:FindFirstChild("Head")
@@ -704,7 +764,7 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- 3. RAGEBOT
+	-- Ragebot
 	if Config.Rage.Ragebot and myChar and myHrp then
 		for _, part in ipairs(myChar:GetDescendants()) do
 			if part:IsA("BasePart") then part.CanCollide = false end
@@ -741,12 +801,19 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 end)
 
--- Vizuális & Skin Ciklus
+-- Vizuális & Unlock All Ciklus
+local lastUnlockCheck = 0
 RunService.RenderStepped:Connect(function()
 	local mousePos = UserInputService:GetMouseLocation()
 	FOVCircle.Position = UDim2.new(0, mousePos.X, 0, mousePos.Y)
 	FOVCircle.Size = UDim2.new(0, Config.Legit.FOV * 2, 0, Config.Legit.FOV * 2)
 	FOVCircle.Visible = Config.Legit.ShowFOV and (Config.Legit.Aimbot or Config.Legit.SilentSnap)
+
+	-- Client Unlock All folyamatos frissítése (másodpercenként egyszer, hogy ne lagoljon)
+	if Config.Visuals.UnlockAllClient and (tick() - lastUnlockCheck >= 1) then
+		lastUnlockCheck = tick()
+		ApplyClientUnlockAll()
+	end
 
 	-- Camera Aimbot
 	if Config.Legit.Aimbot and not Config.Rage.Ragebot then
@@ -774,7 +841,7 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- CLIENT WEAPON SKIN / WRAP CHANGER
+	-- Viewmodel Weapon Wrap
 	if Config.Visuals.WeaponWrap then
 		local col = Color3.fromRGB(145, 75, 255)
 		local mat = Enum.Material.Neon
