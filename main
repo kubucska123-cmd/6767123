@@ -1,7 +1,7 @@
 --[[
-    XENOWARE // UNNAMED ENHANCEMENTS (UE) EDITION V4.0
+    XENOWARE // UNNAMED ENHANCEMENTS (UE) EDITION V4.5
     Target: Rivals (Xeno Executor Optimized)
-    Features: Real Rivals Asset/Texture Skin Changer, Deep Client Unlock All, UE Dark UI, CFrame Speed, Hitbox Expander, Silent Snap, Ragebot
+    Features: Real 3D Weapon Skin Swapper (AKEY-47, Drum Gun, etc.), Armory Lock Remover, Hand Filter, CFrame Speed, Hitbox Expander, Ragebot
 ]]
 
 local UserInputService = game:GetService("UserInputService")
@@ -34,7 +34,7 @@ end
 -- ==========================================
 -- 2. KONFIGURÁCIÓ & AUTO-LOAD
 -- ==========================================
-local ConfigFile = "Xenoware_UE_Rivals_V4.json"
+local ConfigFile = "Xenoware_UE_Rivals_V45.json"
 
 local Config = {
 	Menu = {
@@ -78,8 +78,9 @@ local Config = {
 		Names = true,
 		UnlockAllClient = false,
 		SkinChanger = false,
-		SelectedSkin = "Key / Diamond",
-		SkinGlow = true
+		TargetSkinName = "AKEY-47",
+		WrapPreset = "None (Use 3D Skin)",
+		SkinGlow = false
 	}
 }
 
@@ -121,269 +122,222 @@ local lastShotTime = 0
 local listeningForKey = false
 
 -- ==========================================
--- 3. VALÓDI RIVALS SKIN & UNLOCK ALL MOTOR
+-- 3. 3D SKIN MODEL SWAPPER & ARMORY UNLOCKER
 -- ==========================================
-local DiscoveredGameTextures = {}
-local DiscoveredItemNames = {}
 local OriginalPartData = setmetatable({}, {__mode = "k"})
+local CachedSkinModels = {}
 
--- Beolvassa a Rivals valódi textúráit és skin adatait a ReplicatedStorage-ból
-local function IndexRivalsAssets()
-	if #DiscoveredGameTextures > 0 then return end
-	pcall(function()
-		for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
-			if obj:IsA("MeshPart") and obj.TextureID ~= "" then
-				table.insert(DiscoveredGameTextures, {
-					Name = obj.Parent and obj.Parent.Name or obj.Name,
-					TextureID = obj.TextureID,
-					Color = obj.Color,
-					Material = obj.Material
-				})
-			elseif obj:IsA("SurfaceAppearance") and obj.ColorMap ~= "" then
-				table.insert(DiscoveredGameTextures, {
-					Name = obj.Parent and obj.Parent.Name or "Wrap",
-					ColorMap = obj.ColorMap,
-					MetalnessMap = obj.MetalnessMap,
-					RoughnessMap = obj.RoughnessMap,
-					NormalMap = obj.NormalMap
-				})
-			elseif obj:IsA("ModuleScript") then
-				local lower = string.lower(obj.Name)
-				if string.find(lower, "cosmetic") or string.find(lower, "skin") or string.find(lower, "weapon") or string.find(lower, "wrap") or string.find(lower, "charm") then
-					local ok, mod = pcall(require, obj)
-					if ok and type(mod) == "table" then
-						for k, v in pairs(mod) do
-							if type(k) == "string" then
-								DiscoveredItemNames[k] = true
-							end
-							if type(v) == "table" then
-								if v.Locked ~= nil then v.Locked = false end
-								if v.Unlocked ~= nil then v.Unlocked = true end
-								if v.Hidden ~= nil then v.Hidden = false end
-								if v.Exclusive ~= nil then v.Exclusive = false end
-								if v.CanEquip ~= nil then v.CanEquip = true end
-								if v.Price ~= nil then v.Price = 0 end
-								if v.Name and type(v.Name) == "string" then
-									DiscoveredItemNames[v.Name] = true
-								end
-							end
-						end
-					end
-				end
+-- Megkeresi a Rivals valódi 3D skin modelljeit a ReplicatedStorage-ban (pl. AKEY-47, Drum Gun, stb.)
+local function FindSkinModelInStorage(skinName)
+	if CachedSkinModels[skinName] and CachedSkinModels[skinName].Parent then
+		return CachedSkinModels[skinName]
+	end
+	local lowerTarget = string.lower(skinName)
+	for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+		if (obj:IsA("Model") or obj:IsA("Folder")) and string.lower(obj.Name) == lowerTarget then
+			-- Ellenőrizzük, hogy tartalmaz-e fegyver részeket (MeshPart / BasePart)
+			if obj:FindFirstChildWhichIsA("BasePart", true) then
+				CachedSkinModels[skinName] = obj
+				return obj
 			end
 		end
-	end)
+	end
+	return nil
 end
 
--- Működő Unlock All (Kliensoldali memória + Armory UI feloldás)
-local function RunUnlockAll()
+-- Ellenőrzi, hogy az adott objektum a játékos keze/karja-e (hogy ne színezze át)
+local function IsPlayerArmOrBody(obj)
+	local curr = obj
+	while curr and curr ~= workspace and curr ~= Camera do
+		local n = string.lower(curr.Name)
+		if string.find(n, "arm") or string.find(n, "hand") or string.find(n, "glove") or string.find(n, "sleeve") or string.find(n, "body") or string.find(n, "rig") then
+			return true
+		end
+		if curr:IsA("Accessory") or curr:IsA("Shirt") or curr:IsA("Pants") then
+			return true
+		end
+		curr = curr.Parent
+	end
+	return false
+end
+
+-- Armory UI lakatok eltávolítása
+local function CleanArmoryLocks()
 	if not Config.Visuals.UnlockAllClient then return end
-	IndexRivalsAssets()
-
 	pcall(function()
-		if getgc then
-			for _, tbl in ipairs(getgc(true)) do
-				if type(tbl) == "table" then
-					if rawget(tbl, "UnlockedWeapons") and type(tbl.UnlockedWeapons) == "table" then
-						for name, _ in pairs(DiscoveredItemNames) do tbl.UnlockedWeapons[name] = true end
-					end
-					if rawget(tbl, "UnlockedCosmetics") and type(tbl.UnlockedCosmetics) == "table" then
-						for name, _ in pairs(DiscoveredItemNames) do tbl.UnlockedCosmetics[name] = true end
-					end
-					if rawget(tbl, "Inventory") and type(tbl.Inventory) == "table" then
-						for name, _ in pairs(DiscoveredItemNames) do
-							if tbl.Inventory[name] == nil then
-								tbl.Inventory[name] = {Owned = true, Count = 1, Unlocked = true}
-							end
-						end
-					end
-					if rawget(tbl, "Locked") == true and (rawget(tbl, "Rarity") or rawget(tbl, "Name") or rawget(tbl, "Icon")) then
-						rawset(tbl, "Locked", false)
-						rawset(tbl, "Unlocked", true)
-					end
-				end
-			end
-		end
-	end)
-
-	pcall(function()
-		for attrName, attrVal in pairs(LocalPlayer:GetAttributes()) do
-			local lower = string.lower(attrName)
-			if type(attrVal) == "boolean" and attrVal == false then
-				if string.find(lower, "unlock") or string.find(lower, "own") or string.find(lower, "cosmetic") or string.find(lower, "weapon") then
-					LocalPlayer:SetAttribute(attrName, true)
-				end
-			elseif type(attrVal) == "string" and (string.find(lower, "unlock") or string.find(lower, "inventory") or string.find(lower, "cosmetic")) then
-				local ok, decoded = pcall(function() return HttpService:JSONDecode(attrVal) end)
-				if ok and type(decoded) == "table" then
-					for name, _ in pairs(DiscoveredItemNames) do
-						decoded[name] = true
-					end
-					LocalPlayer:SetAttribute(attrName, HttpService:JSONEncode(decoded))
-				end
-			end
-		end
-
 		local pGui = LocalPlayer:FindFirstChild("PlayerGui")
-		if pGui then
-			for _, gui in ipairs(pGui:GetDescendants()) do
-				local lower = string.lower(gui.Name)
-				if gui:IsA("GuiObject") then
-					if string.find(lower, "lock") or string.find(lower, "padlock") or string.find(lower, "unowned") or string.find(lower, "unavailable") then
-						gui.Visible = false
-					end
-				end
-				if gui:IsA("ImageLabel") or gui:IsA("ImageButton") then
-					if gui.ImageColor3 == Color3.fromRGB(0, 0, 0) or gui.ImageTransparency > 0.4 then
-						if string.find(lower, "icon") or string.find(lower, "preview") or string.find(lower, "thumbnail") then
-							gui.ImageColor3 = Color3.fromRGB(255, 255, 255)
-							gui.ImageTransparency = 0
+		if not pGui then return end
+
+		for _, gui in ipairs(pGui:GetDescendants()) do
+			local lower = string.lower(gui.Name)
+			-- Lakat ikonok elrejtése (mint a képen az AKEY-47, Drum Gun felett)
+			if gui:IsA("ImageLabel") or gui:IsA("ImageButton") or gui:IsA("Frame") then
+				if string.find(lower, "lock") or string.find(lower, "padlock") or string.find(lower, "unowned") or string.find(lower, "overlay") then
+					if gui.Name ~= "Main" and not gui:IsDescendantOf(ScreenGui) then
+						-- Csak a kis lakat ikonokat rejtjük el, magát a kártya hátterét nem
+						if gui.AbsoluteSize.X < 65 and gui.AbsoluteSize.Y < 65 then
+							gui.Visible = false
 						end
 					end
 				end
-				if gui:IsA("GuiButton") then
-					gui.Active = true
-					gui.Selectable = true
-				end
+			end
+			if gui:IsA("GuiButton") and not gui:IsDescendantOf(ScreenGui) then
+				gui.Active = true
 			end
 		end
 	end)
 end
 
--- Valódi Viewmodel Skin Changer (Részletes textúra, anyag és effekt cserével + visszaállítással)
-local SkinPresets = {
-	["Key / Diamond"] = {
-		Color = Color3.fromRGB(95, 225, 255),
-		Accent = Color3.fromRGB(220, 250, 255),
-		Material = Enum.Material.Glass,
-		Reflectance = 0.65,
-		Texture = "rbxassetid://6825573939"
-	},
-	["Dark Matter Galaxy"] = {
-		Color = Color3.fromRGB(115, 45, 255),
-		Accent = Color3.fromRGB(210, 120, 255),
-		Material = Enum.Material.Neon,
-		Reflectance = 0.2,
-		Texture = "rbxassetid://159454299"
-	},
-	["24K Championship Gold"] = {
-		Color = Color3.fromRGB(255, 195, 35),
-		Accent = Color3.fromRGB(255, 235, 130),
-		Material = Enum.Material.Metal,
-		Reflectance = 0.8,
-		Texture = "rbxassetid://118641183"
-	},
-	["Crimson Hyperbeast"] = {
-		Color = Color3.fromRGB(255, 35, 65),
-		Accent = Color3.fromRGB(255, 110, 40),
-		Material = Enum.Material.Neon,
-		Reflectance = 0.15,
-		Texture = "rbxassetid://6071575925"
-	},
-	["Emerald Matrix"] = {
-		Color = Color3.fromRGB(30, 255, 115),
-		Accent = Color3.fromRGB(160, 255, 190),
-		Material = Enum.Material.ForceField,
-		Reflectance = 0.3,
-		Texture = "rbxassetid://6071575925"
-	},
-	["Rivals Random Asset"] = {
-		UseGameAsset = true
-	}
+local WrapPresets = {
+	["None (Use 3D Skin)"] = nil,
+	["Key / Diamond"] = {Color = Color3.fromRGB(95, 225, 255), Material = Enum.Material.Glass, Reflectance = 0.65, Texture = "rbxassetid://6825573939"},
+	["Dark Matter Galaxy"] = {Color = Color3.fromRGB(115, 45, 255), Material = Enum.Material.Neon, Reflectance = 0.2, Texture = "rbxassetid://159454299"},
+	["24K Gold Foil"] = {Color = Color3.fromRGB(255, 195, 35), Material = Enum.Material.Metal, Reflectance = 0.8, Texture = "rbxassetid://118641183"},
+	["Crimson Hyperbeast"] = {Color = Color3.fromRGB(255, 35, 65), Material = Enum.Material.Neon, Reflectance = 0.15, Texture = "rbxassetid://6071575925"}
 }
 
-local RandomGameTexIndex = 1
+local lastAppliedSkin = ""
 
-local function UpdateWeaponSkinChanger()
+local function UpdateSkinChanger()
 	local roots = {Camera}
 	if workspace:FindFirstChild("ViewModels") then
 		table.insert(roots, workspace.ViewModels)
 	end
-	if LocalPlayer.Character then
-		table.insert(roots, LocalPlayer.Character)
-	end
 
-	-- Kikapcsoláskor az eredeti textúrák és színek visszaállítása
+	-- Kikapcsoláskor eredeti modellek és textúrák visszaállítása
 	if not Config.Visuals.SkinChanger then
-		for part, orig in pairs(OriginalPartData) do
-			if part and part.Parent then
-				pcall(function()
-					part.Color = orig.Color
-					part.Material = orig.Material
-					part.Reflectance = orig.Reflectance
-					if part:IsA("MeshPart") then
-						part.TextureID = orig.TextureID
-					end
-					if part:FindFirstChild("UE_SkinTex") then
-						part.UE_SkinTex:Destroy()
-					end
-					if part:FindFirstChild("UE_SkinHL") then
-						part.UE_SkinHL:Destroy()
-					end
-				end)
+		for _, root in ipairs(roots) do
+			for _, obj in ipairs(root:GetDescendants()) do
+				if obj.Name == "UE_ClonedSkin" then
+					obj:Destroy()
+				elseif obj:IsA("BasePart") and OriginalPartData[obj] then
+					pcall(function()
+						obj.Transparency = OriginalPartData[obj].Transparency
+						obj.Color = OriginalPartData[obj].Color
+						obj.Material = OriginalPartData[obj].Material
+						obj.Reflectance = OriginalPartData[obj].Reflectance
+						if obj:IsA("MeshPart") then
+							obj.TextureID = OriginalPartData[obj].TextureID
+						end
+						if obj:FindFirstChild("UE_SkinHL") then
+							obj.UE_SkinHL:Destroy()
+						end
+					end)
+				end
 			end
 		end
+		lastAppliedSkin = ""
 		return
 	end
 
-	IndexRivalsAssets()
-	local preset = SkinPresets[Config.Visuals.SelectedSkin] or SkinPresets["Key / Diamond"]
+	local wrap = WrapPresets[Config.Visuals.WrapPreset]
+	local skinModelTemplate = FindSkinModelInStorage(Config.Visuals.TargetSkinName)
 
 	for _, root in ipairs(roots) do
-		for _, obj in ipairs(root:GetDescendants()) do
-			local lowerName = string.lower(obj.Name)
-			local isArm = string.find(lowerName, "arm") or string.find(lowerName, "hand") or string.find(lowerName, "glove") or string.find(lowerName, "torso") or string.find(lowerName, "head") or string.find(lowerName, "leg")
-			local isAccessory = obj:FindFirstAncestorOfClass("Accessory") ~= nil
-
-			if not isArm and not isAccessory and obj:IsA("BasePart") and not obj.Parent:FindFirstChildOfClass("Humanoid") then
-				-- Eredeti adatok mentése első alkalommal
-				if not OriginalPartData[obj] then
-					OriginalPartData[obj] = {
-						Color = obj.Color,
-						Material = obj.Material,
-						Reflectance = obj.Reflectance,
-						TextureID = obj:IsA("MeshPart") and obj.TextureID or ""
-					}
-				end
-
-				-- Eltávolítjuk a gyári SurfaceAppearance-t, ha takarja a skint
-				for _, child in ipairs(obj:GetChildren()) do
-					if child:IsA("SurfaceAppearance") then
-						child:Destroy()
-					end
-				end
-
-				if preset.UseGameAsset and #DiscoveredGameTextures > 0 then
-					local asset = DiscoveredGameTextures[(RandomGameTexIndex % #DiscoveredGameTextures) + 1]
-					if obj:IsA("MeshPart") and asset.TextureID then
-						obj.TextureID = asset.TextureID
-					end
-					if asset.Color then obj.Color = asset.Color end
-					if asset.Material then obj.Material = asset.Material end
-				else
-					obj.Color = preset.Color
-					obj.Material = preset.Material
-					obj.Reflectance = preset.Reflectance or 0
-
-					if obj:IsA("MeshPart") and preset.Texture then
-						obj.TextureID = preset.Texture
-					end
-
-					-- Finom izzó körvonal (Skin Glow) a fegyverre
-					local hl = obj:FindFirstChild("UE_SkinHL")
-					if Config.Visuals.SkinGlow then
-						if not hl then
-							hl = Instance.new("Highlight", obj)
-							hl.Name = "UE_SkinHL"
-							hl.FillTransparency = 0.85
-							hl.OutlineTransparency = 0.35
-							hl.DepthMode = Enum.HighlightDepthMode.Occluded
+		for _, model in ipairs(root:GetChildren()) do
+			if model:IsA("Model") and not Players:GetPlayerFromCharacter(model) then
+				-- Megkeressük a fegyver fő részét (általában Handle, Body, Receiver vagy a legnagyobb MeshPart)
+				local primaryWeaponPart = nil
+				for _, part in ipairs(model:GetDescendants()) do
+					if part:IsA("BasePart") and not IsPlayerArmOrBody(part) and part.Name ~= "UE_ClonedSkinPart" then
+						if not OriginalPartData[part] then
+							OriginalPartData[part] = {
+								Transparency = part.Transparency,
+								Color = part.Color,
+								Material = part.Material,
+								Reflectance = part.Reflectance,
+								TextureID = part:IsA("MeshPart") and part.TextureID or ""
+							}
 						end
-						hl.FillColor = preset.Color
-						hl.OutlineColor = preset.Accent
-					elseif hl then
-						hl:Destroy()
+
+						if not primaryWeaponPart or part.Size.Magnitude > primaryWeaponPart.Size.Magnitude then
+							primaryWeaponPart = part
+						end
+
+						-- Ha van kiválasztott 3D skin modell, az eredeti fegyverrészeket átlátszóvá tesszük
+						if skinModelTemplate then
+							part.Transparency = 1
+						else
+							part.Transparency = OriginalPartData[part].Transparency
+							if wrap then
+								for _, child in ipairs(part:GetChildren()) do
+									if child:IsA("SurfaceAppearance") then child:Destroy() end
+								end
+								part.Color = wrap.Color
+								part.Material = wrap.Material
+								part.Reflectance = wrap.Reflectance
+								if part:IsA("MeshPart") then part.TextureID = wrap.Texture end
+							end
+						end
+
+						-- Outline Glow kezelése
+						local hl = part:FindFirstChild("UE_SkinHL")
+						if Config.Visuals.SkinGlow and not skinModelTemplate then
+							if not hl then
+								hl = Instance.new("Highlight", part)
+								hl.Name = "UE_SkinHL"
+								hl.FillTransparency = 0.85
+								hl.OutlineTransparency = 0.3
+							end
+							hl.FillColor = wrap and wrap.Color or Color3.fromRGB(115, 135, 255)
+							hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+						elseif hl then
+							hl:Destroy()
+						end
 					end
+				end
+
+				-- 3D Skin Modell ráillesztése a fegyverre (pl. AKEY-47, Drum Gun)
+				if skinModelTemplate and primaryWeaponPart then
+					local existingClone = model:FindFirstChild("UE_ClonedSkin")
+					if existingClone and existingClone:GetAttribute("SkinName") ~= Config.Visuals.TargetSkinName then
+						existingClone:Destroy()
+						existingClone = nil
+					end
+
+					if not existingClone then
+						local clone = skinModelTemplate:Clone()
+						clone.Name = "UE_ClonedSkin"
+						clone:SetAttribute("SkinName", Config.Visuals.TargetSkinName)
+
+						local cloneParts = {}
+						for _, p in ipairs(clone:GetDescendants()) do
+							if p:IsA("BasePart") then
+								p.Name = "UE_ClonedSkinPart"
+								p.CanCollide = false
+								p.Massless = true
+								p.Anchored = false
+								if wrap then
+									p.Color = wrap.Color
+									p.Material = wrap.Material
+									if p:IsA("MeshPart") then p.TextureID = wrap.Texture end
+								end
+								table.insert(cloneParts, p)
+							end
+						end
+
+						if #cloneParts > 0 then
+							local refPart = clone:IsA("Model") and clone.PrimaryPart or cloneParts[1]
+							clone.Parent = model
+							if clone:IsA("Model") then
+								clone:PivotTo(primaryWeaponPart.CFrame)
+							else
+								refPart.CFrame = primaryWeaponPart.CFrame
+							end
+
+							for _, p in ipairs(cloneParts) do
+								local weld = Instance.new("WeldConstraint")
+								weld.Part0 = primaryWeaponPart
+								weld.Part1 = p
+								weld.Parent = p
+							end
+						else
+							clone:Destroy()
+						end
+					end
+				elseif not skinModelTemplate then
+					local existingClone = model:FindFirstChild("UE_ClonedSkin")
+					if existingClone then existingClone:Destroy() end
 				end
 			end
 		end
@@ -412,7 +366,7 @@ ScreenGui.Parent = parentGui
 
 -- UE Watermark
 local Watermark = Instance.new("Frame", ScreenGui)
-Watermark.Size = UDim2.new(0, 310, 0, 24)
+Watermark.Size = UDim2.new(0, 315, 0, 24)
 Watermark.Position = UDim2.new(0, 12, 0, 12)
 Watermark.BackgroundColor3 = Palette.Bg
 Watermark.BorderSizePixel = 0
@@ -433,7 +387,7 @@ local WmLabel = Instance.new("TextLabel", Watermark)
 WmLabel.Size = UDim2.new(1, -14, 1, 0)
 WmLabel.Position = UDim2.new(0, 11, 0, 0)
 WmLabel.BackgroundTransparency = 1
-WmLabel.Text = "unnamed enhancements  |  xenoware v4"
+WmLabel.Text = "unnamed enhancements  |  xenoware v4.5"
 WmLabel.TextColor3 = Palette.Text
 WmLabel.Font = Enum.Font.Code
 WmLabel.TextSize = 11
@@ -481,7 +435,7 @@ local SubBrand = Instance.new("TextLabel", Sidebar)
 SubBrand.Size = UDim2.new(1, -20, 0, 16)
 SubBrand.Position = UDim2.new(0, 14, 0, 34)
 SubBrand.BackgroundTransparency = 1
-SubBrand.Text = "xenoware // v4.0"
+SubBrand.Text = "xenoware // v4.5"
 SubBrand.TextColor3 = Palette.Accent
 SubBrand.Font = Enum.Font.Code
 SubBrand.TextSize = 11
@@ -696,7 +650,7 @@ local function AddDropdown(section, text, options, default, callback)
 	row.BackgroundTransparency = 1
 
 	local lbl = Instance.new("TextLabel", row)
-	lbl.Size = UDim2.new(0.48, 0, 1, 0)
+	lbl.Size = UDim2.new(0.46, 0, 1, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = text
 	lbl.TextColor3 = Palette.Text
@@ -708,8 +662,8 @@ local function AddDropdown(section, text, options, default, callback)
 	for i, v in ipairs(options) do if v == default then idx = i end end
 
 	local btn = Instance.new("TextButton", row)
-	btn.Size = UDim2.new(0, 175, 0, 20)
-	btn.Position = UDim2.new(1, -175, 0.5, -10)
+	btn.Size = UDim2.new(0, 185, 0, 20)
+	btn.Position = UDim2.new(1, -185, 0.5, -10)
 	btn.BackgroundColor3 = Palette.Element
 	btn.Text = options[idx]
 	btn.TextColor3 = Palette.Accent
@@ -724,22 +678,6 @@ local function AddDropdown(section, text, options, default, callback)
 		callback(options[idx])
 		if Config.Menu.AutoLoad then SaveConfig() end
 	end)
-end
-
-local function AddButton(section, text, callback)
-	local btn = Instance.new("TextButton", section)
-	btn.Size = UDim2.new(1, 0, 0, 24)
-	btn.BackgroundColor3 = Palette.Element
-	btn.Text = text
-	btn.TextColor3 = Palette.Accent
-	btn.Font = Enum.Font.Code
-	btn.TextSize = 11
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-	local s = Instance.new("UIStroke", btn)
-	s.Color = Palette.Border
-	s.Thickness = 1
-
-	btn.MouseButton1Click:Connect(callback)
 end
 
 -- ==========================================
@@ -798,27 +736,25 @@ local AaSec = CreateSection(MovePage, "anti-aim")
 AddToggle(AaSec, "spinbot", Config.Movement.Spinbot, function(v) Config.Movement.Spinbot = v end)
 AddSlider(AaSec, "spin speed", 5, 60, Config.Movement.SpinSpeed, 0, function(v) Config.Movement.SpinSpeed = v end)
 
--- SKINS & VISUALS TAB (Real Skin Changer + Unlock All)
-local SkinSec = CreateSection(VisPage, "skin changer & client unlock all")
-AddToggle(SkinSec, "unlock all (armory + memory)", Config.Visuals.UnlockAllClient, function(v)
+-- SKINS & VISUALS TAB (Real 3D Skin Swapper + Armory Lock Remover)
+local SkinSec = CreateSection(VisPage, "3d weapon skin changer & armory")
+AddToggle(SkinSec, "remove armory padlocks", Config.Visuals.UnlockAllClient, function(v)
 	Config.Visuals.UnlockAllClient = v
-	if v then RunUnlockAll() end
+	if v then CleanArmoryLocks() end
 end)
 AddToggle(SkinSec, "weapon skin changer (active)", Config.Visuals.SkinChanger, function(v)
 	Config.Visuals.SkinChanger = v
-	UpdateWeaponSkinChanger()
+	UpdateSkinChanger()
 end)
-AddDropdown(SkinSec, "equipped weapon skin", {"Key / Diamond", "Dark Matter Galaxy", "24K Championship Gold", "Crimson Hyperbeast", "Emerald Matrix", "Rivals Random Asset"}, Config.Visuals.SelectedSkin, function(v)
-	Config.Visuals.SelectedSkin = v
-	UpdateWeaponSkinChanger()
+AddDropdown(SkinSec, "3d weapon skin model", {"AKEY-47", "Augmented Rifle", "Drum Gun", "Gothic Rifle", "AK-47", "Boneclaw Rifle", "Pearl Rifle", "Phoenix Rifle", "Gingerbread Augmented Rifle"}, Config.Visuals.TargetSkinName, function(v)
+	Config.Visuals.TargetSkinName = v
+	UpdateSkinChanger()
+end)
+AddDropdown(SkinSec, "custom wrap overlay", {"None (Use 3D Skin)", "Key / Diamond", "Dark Matter Galaxy", "24K Gold Foil", "Crimson Hyperbeast"}, Config.Visuals.WrapPreset, function(v)
+	Config.Visuals.WrapPreset = v
+	UpdateSkinChanger()
 end)
 AddToggle(SkinSec, "skin outline glow", Config.Visuals.SkinGlow, function(v) Config.Visuals.SkinGlow = v end)
-AddButton(SkinSec, "cycle random rivals game texture", function()
-	RandomGameTexIndex = RandomGameTexIndex + 1
-	Config.Visuals.SelectedSkin = "Rivals Random Asset"
-	Config.Visuals.SkinChanger = true
-	UpdateWeaponSkinChanger()
-end)
 
 local EspSec = CreateSection(VisPage, "enemy visuals")
 AddToggle(EspSec, "master esp", Config.Visuals.ESP, function(v) Config.Visuals.ESP = v end)
@@ -1040,4 +976,93 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 end)
 
-local lastAsset
+local lastAssetTick = 0
+RunService.RenderStepped:Connect(function()
+	local mousePos = UserInputService:GetMouseLocation()
+	FOVCircle.Position = UDim2.new(0, mousePos.X, 0, mousePos.Y)
+	FOVCircle.Size = UDim2.new(0, Config.Legit.FOV * 2, 0, Config.Legit.FOV * 2)
+	FOVCircle.Visible = Config.Legit.ShowFOV and (Config.Legit.Aimbot or Config.Legit.SilentSnap)
+
+	if tick() - lastAssetTick >= 0.25 then
+		lastAssetTick = tick()
+		if Config.Visuals.UnlockAllClient then
+			CleanArmoryLocks()
+		end
+		if Config.Visuals.SkinChanger then
+			UpdateSkinChanger()
+		end
+	end
+
+	if Config.Legit.Aimbot and not Config.Rage.Ragebot then
+		local canAim = not Config.Legit.HoldRMB or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+		if canAim then
+			local target = GetFOVTarget()
+			if target then
+				local vel = Vector3.zero
+				pcall(function() vel = target.AssemblyLinearVelocity end)
+				local pred = target.Position + (vel * Config.Legit.Prediction)
+				local screenPos, onScreen = Camera:WorldToViewportPoint(pred)
+				if onScreen then
+					local moved = false
+					pcall(function()
+						if mousemoverel then
+							mousemoverel((screenPos.X - mousePos.X) * Config.Legit.Smoothness, (screenPos.Y - mousePos.Y) * Config.Legit.Smoothness)
+							moved = true
+						end
+					end)
+					if not moved then
+						Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(Camera.CFrame.Position, pred), Config.Legit.Smoothness)
+					end
+				end
+			end
+		end
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		local char = player.Character
+		if char then
+			local hl = char:FindFirstChild("UE_HL")
+			local head = char:FindFirstChild("Head")
+			local bb = head and head:FindFirstChild("UE_BB")
+
+			if Config.Visuals.ESP and IsEnemy(player) then
+				if Config.Visuals.Chams then
+					if not hl then
+						hl = Instance.new("Highlight", char)
+						hl.Name = "UE_HL"
+						hl.FillColor = Palette.Accent
+						hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+						hl.FillTransparency = 0.55
+					end
+				elseif hl then
+					hl:Destroy()
+				end
+
+				if Config.Visuals.Names and head then
+					if not bb then
+						bb = Instance.new("BillboardGui", head)
+						bb.Name = "UE_BB"
+						bb.Size = UDim2.new(0, 120, 0, 28)
+						bb.StudsOffset = Vector3.new(0, 2.5, 0)
+						bb.AlwaysOnTop = true
+						local t = Instance.new("TextLabel", bb)
+						t.Name = "Lbl"
+						t.Size = UDim2.new(1, 0, 1, 0)
+						t.BackgroundTransparency = 1
+						t.TextColor3 = Palette.Text
+						t.TextStrokeTransparency = 0
+						t.Font = Enum.Font.Code
+						t.TextSize = 11
+					end
+					local hum = char:FindFirstChildOfClass("Humanoid")
+					head.UE_BB.Lbl.Text = string.format("%s [%d]", player.Name, hum and math.floor(hum.Health) or 0)
+				elseif bb then
+					bb:Destroy()
+				end
+			else
+				if hl then hl:Destroy() end
+				if bb then bb:Destroy() end
+			end
+		end
+	end
+end)
