@@ -1,7 +1,7 @@
 --[[
     XENOWARE // UNNAMED ENHANCEMENTS (UE) EDITION
     Target: Rivals (Xeno Executor Safe)
-    Features: Client-Side Unlock All, Weapon Skin Swapper, UE Dark UI, CFrame Speed Boost, Hitbox Expander, Micro-Silent Aim, Ragebot
+    Features: Deep Client Unlock All (Module & GC Patcher + UI Unlocker), Real Rivals Viewmodel Skin Swapper, CFrame Speed, Hitbox Expander, Ragebot
 ]]
 
 local UserInputService = game:GetService("UserInputService")
@@ -78,7 +78,7 @@ local Config = {
 		Names = true,
 		UnlockAllClient = false,
 		WeaponWrap = false,
-		WrapPreset = "Neon Purple"
+		WrapPreset = "Dark Matter (Galaxy)"
 	}
 }
 
@@ -120,56 +120,112 @@ local lastShotTime = 0
 local listeningForKey = false
 
 -- ==========================================
--- 3. CLIENT-SIDED UNLOCK ALL FUNKCIÓ
+-- 3. VALÓDI KLIENSOLDALI UNLOCK ALL MOTOR
 -- ==========================================
-local function ApplyClientUnlockAll()
-	if not Config.Visuals.UnlockAllClient then return end
+local CachedAllItemNames = {}
 
+-- Összegyűjti az összes Rivals fegyver/skin/wrap nevet a ReplicatedStorage-ból
+local function ScanRivalsItems()
+	if #CachedAllItemNames > 0 then return end
 	pcall(function()
-		-- 1. LocalPlayer attribútumok és adatmappák feloldása
-		for attrName, attrVal in pairs(LocalPlayer:GetAttributes()) do
-			if type(attrVal) == "boolean" and attrVal == false then
-				local lower = string.lower(attrName)
-				if string.find(lower, "unlock") or string.find(lower, "own") or string.find(lower, "skin") or string.find(lower, "wrap") or string.find(lower, "weapon") then
-					LocalPlayer:SetAttribute(attrName, true)
-				end
-			end
-		end
-
-		for _, desc in ipairs(LocalPlayer:GetDescendants()) do
-			if desc:IsA("BoolValue") and desc.Value == false then
-				local lower = string.lower(desc.Name)
-				if string.find(lower, "unlock") or string.find(lower, "own") or string.find(lower, "has") or string.find(lower, "equip") then
-					desc.Value = true
-				end
-			elseif desc:IsA("IntValue") or desc:IsA("NumberValue") then
-				local lower = string.lower(desc.Name)
-				if string.find(lower, "owned") or string.find(lower, "count") or string.find(lower, "amount") then
-					if desc.Value <= 0 then
-						desc.Value = 1
+		for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+			if obj:IsA("ModuleScript") then
+				local lower = string.lower(obj.Name)
+				if string.find(lower, "cosmetic") or string.find(lower, "skin") or string.find(lower, "weapon") or string.find(lower, "wrap") or string.find(lower, "charm") or string.find(lower, "finisher") then
+					local ok, mod = pcall(require, obj)
+					if ok and type(mod) == "table" then
+						for k, v in pairs(mod) do
+							if type(k) == "string" then
+								CachedAllItemNames[k] = true
+							end
+							if type(v) == "table" then
+								if v.Locked ~= nil then v.Locked = false end
+								if v.Unlocked ~= nil then v.Unlocked = true end
+								if v.Hidden ~= nil then v.Hidden = false end
+								if v.Exclusive ~= nil then v.Exclusive = false end
+								if v.CanEquip ~= nil then v.CanEquip = true end
+								if v.Name and type(v.Name) == "string" then
+									CachedAllItemNames[v.Name] = true
+								end
+							end
+						end
 					end
 				end
 			end
+		end
+	end)
+end
 
-			-- GUI lakat ikonok és zárolt gombok feloldása a PlayerGui-ban
-			if desc:IsA("GuiObject") then
-				local lower = string.lower(desc.Name)
-				if string.find(lower, "lock") or string.find(lower, "locked") then
-					desc.Visible = false
+local function ApplyClientUnlockAll()
+	if not Config.Visuals.UnlockAllClient then return end
+	ScanRivalsItems()
+
+	-- 1. Memória / GC táblák átírása (ha a Xeno támogatja a getgc-t)
+	pcall(function()
+		if getgc then
+			for _, obj in ipairs(getgc(true)) do
+				if type(obj) == "table" then
+					-- Rivals profil adatszerkezetek keresése
+					if rawget(obj, "UnlockedWeapons") and type(obj.UnlockedWeapons) == "table" then
+						for itemName, _ in pairs(CachedAllItemNames) do
+							obj.UnlockedWeapons[itemName] = true
+						end
+					end
+					if rawget(obj, "UnlockedCosmetics") and type(obj.UnlockedCosmetics) == "table" then
+						for itemName, _ in pairs(CachedAllItemNames) do
+							obj.UnlockedCosmetics[itemName] = true
+						end
+					end
+					if rawget(obj, "Inventory") and type(obj.Inventory) == "table" then
+						for itemName, _ in pairs(CachedAllItemNames) do
+							if obj.Inventory[itemName] == nil then
+								obj.Inventory[itemName] = {Owned = true, Count = 1, Unlocked = true}
+							end
+						end
+					end
+					if rawget(obj, "Locked") == true and (rawget(obj, "Name") or rawget(obj, "Rarity")) then
+						rawset(obj, "Locked", false)
+						rawset(obj, "Unlocked", true)
+					end
+				end
+			end
+		end
+	end)
+
+	-- 2. LocalPlayer attribútumok és PlayerGui feloldása
+	pcall(function()
+		for attrName, attrVal in pairs(LocalPlayer:GetAttributes()) do
+			local lower = string.lower(attrName)
+			if type(attrVal) == "boolean" and attrVal == false then
+				if string.find(lower, "unlock") or string.find(lower, "own") or string.find(lower, "cosmetic") or string.find(lower, "weapon") then
+					LocalPlayer:SetAttribute(attrName, true)
+				end
+			elseif type(attrVal) == "string" and (string.find(lower, "unlock") or string.find(lower, "inventory")) then
+				-- JSON lista bővítése, ha szövegként tárolja
+				local ok, decoded = pcall(function() return HttpService:JSONDecode(attrVal) end)
+				if ok and type(decoded) == "table" then
+					for itemName, _ in pairs(CachedAllItemNames) do
+						decoded[itemName] = true
+					end
+					LocalPlayer:SetAttribute(attrName, HttpService:JSONEncode(decoded))
 				end
 			end
 		end
 
-		-- 2. ReplicatedStorage fegyver/skin modulok kliensoldali attribútumainak átírása
-		for _, item in ipairs(ReplicatedStorage:GetDescendants()) do
-			if item:GetAttribute("Unlocked") == false then
-				item:SetAttribute("Unlocked", true)
-			end
-			if item:GetAttribute("Owned") == false then
-				item:SetAttribute("Owned", true)
-			end
-			if item:GetAttribute("Locked") == true then
-				item:SetAttribute("Locked", false)
+		-- Lobby / Armory UI lakatok és szürke rétegek eltávolítása + gombok engedélyezése
+		local pGui = LocalPlayer:FindFirstChild("PlayerGui")
+		if pGui then
+			for _, gui in ipairs(pGui:GetDescendants()) do
+				local lower = string.lower(gui.Name)
+				if gui:IsA("GuiObject") then
+					if string.find(lower, "lock") or string.find(lower, "padlock") or string.find(lower, "unowned") then
+						gui.Visible = false
+					end
+				end
+				if gui:IsA("GuiButton") then
+					gui.Active = true
+					gui.Selectable = true
+				end
 			end
 		end
 	end)
@@ -481,7 +537,7 @@ local function AddDropdown(section, text, options, default, callback)
 	row.BackgroundTransparency = 1
 
 	local lbl = Instance.new("TextLabel", row)
-	lbl.Size = UDim2.new(0.55, 0, 1, 0)
+	lbl.Size = UDim2.new(0.5, 0, 1, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = text
 	lbl.TextColor3 = Palette.Text
@@ -493,8 +549,8 @@ local function AddDropdown(section, text, options, default, callback)
 	for i, v in ipairs(options) do if v == default then idx = i end end
 
 	local btn = Instance.new("TextButton", row)
-	btn.Size = UDim2.new(0, 145, 0, 20)
-	btn.Position = UDim2.new(1, -145, 0.5, -10)
+	btn.Size = UDim2.new(0, 165, 0, 20)
+	btn.Position = UDim2.new(1, -165, 0.5, -10)
 	btn.BackgroundColor3 = Palette.Element
 	btn.Text = options[idx]
 	btn.TextColor3 = Palette.Accent
@@ -567,14 +623,14 @@ local AaSec = CreateSection(MovePage, "anti-aim")
 AddToggle(AaSec, "spinbot", Config.Movement.Spinbot, function(v) Config.Movement.Spinbot = v end)
 AddSlider(AaSec, "spin speed", 5, 60, Config.Movement.SpinSpeed, 0, function(v) Config.Movement.SpinSpeed = v end)
 
--- SKINS & VISUALS TAB (Client Unlock All + Viewmodel Wraps)
-local SkinSec = CreateSection(VisPage, "skin changer & client unlock all")
-AddToggle(SkinSec, "unlock all (client-sided)", Config.Visuals.UnlockAllClient, function(v)
+-- SKINS & VISUALS TAB
+local SkinSec = CreateSection(VisPage, "unlock all & weapon skin changer")
+AddToggle(SkinSec, "unlock all (memory + ui unlocker)", Config.Visuals.UnlockAllClient, function(v)
 	Config.Visuals.UnlockAllClient = v
 	if v then ApplyClientUnlockAll() end
 end)
-AddToggle(SkinSec, "custom weapon wrap (viewmodel)", Config.Visuals.WeaponWrap, function(v) Config.Visuals.WeaponWrap = v end)
-AddDropdown(SkinSec, "wrap preset", {"Neon Purple", "Gold Foil", "Glacier Ice", "Crimson ForceField"}, Config.Visuals.WrapPreset, function(v) Config.Visuals.WrapPreset = v end)
+AddToggle(SkinSec, "weapon skin / wrap override", Config.Visuals.WeaponWrap, function(v) Config.Visuals.WeaponWrap = v end)
+AddDropdown(SkinSec, "weapon skin style", {"Dark Matter (Galaxy)", "24K Gold Foil", "Diamond Ice", "Hyperbeast Crimson", "Emerald Matrix"}, Config.Visuals.WrapPreset, function(v) Config.Visuals.WrapPreset = v end)
 
 local EspSec = CreateSection(VisPage, "enemy visuals")
 AddToggle(EspSec, "master esp", Config.Visuals.ESP, function(v) Config.Visuals.ESP = v end)
@@ -617,7 +673,7 @@ KeyBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==========================================
--- 6. LOGIKA (SPEED, HITBOX, SILENT SNAP, UNLOCK ALL)
+-- 6. LOGIKA (SPEED, HITBOX, SILENT SNAP, SKIN SWAP)
 -- ==========================================
 local function IsEnemy(player)
 	if not player or player == LocalPlayer then return false end
@@ -801,7 +857,7 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 end)
 
--- Vizuális & Unlock All Ciklus
+-- Vizuális & Skin Ciklus
 local lastUnlockCheck = 0
 RunService.RenderStepped:Connect(function()
 	local mousePos = UserInputService:GetMouseLocation()
@@ -809,8 +865,7 @@ RunService.RenderStepped:Connect(function()
 	FOVCircle.Size = UDim2.new(0, Config.Legit.FOV * 2, 0, Config.Legit.FOV * 2)
 	FOVCircle.Visible = Config.Legit.ShowFOV and (Config.Legit.Aimbot or Config.Legit.SilentSnap)
 
-	-- Client Unlock All folyamatos frissítése (másodpercenként egyszer, hogy ne lagoljon)
-	if Config.Visuals.UnlockAllClient and (tick() - lastUnlockCheck >= 1) then
+	if Config.Visuals.UnlockAllClient and (tick() - lastUnlockCheck >= 0.75) then
 		lastUnlockCheck = tick()
 		ApplyClientUnlockAll()
 	end
@@ -841,22 +896,42 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- Viewmodel Weapon Wrap
+	-- Valódi Viewmodel Skin / Wrap Swapper (Eltávolítja a SurfaceAppearance textúrát, hogy a skin látszódjon)
 	if Config.Visuals.WeaponWrap then
-		local col = Color3.fromRGB(145, 75, 255)
-		local mat = Enum.Material.Neon
-		if Config.Visuals.WrapPreset == "Gold Foil" then
-			col = Color3.fromRGB(255, 200, 50); mat = Enum.Material.Foil
-		elseif Config.Visuals.WrapPreset == "Glacier Ice" then
-			col = Color3.fromRGB(110, 225, 255); mat = Enum.Material.Glass
-		elseif Config.Visuals.WrapPreset == "Crimson ForceField" then
-			col = Color3.fromRGB(255, 45, 75); mat = Enum.Material.ForceField
+		local col = Color3.fromRGB(130, 55, 255)
+		local mat = Enum.Material.ForceField
+		if Config.Visuals.WrapPreset == "24K Gold Foil" then
+			col = Color3.fromRGB(255, 195, 40); mat = Enum.Material.Foil
+		elseif Config.Visuals.WrapPreset == "Diamond Ice" then
+			col = Color3.fromRGB(115, 235, 255); mat = Enum.Material.Glass
+		elseif Config.Visuals.WrapPreset == "Hyperbeast Crimson" then
+			col = Color3.fromRGB(255, 35, 70); mat = Enum.Material.Neon
+		elseif Config.Visuals.WrapPreset == "Emerald Matrix" then
+			col = Color3.fromRGB(35, 255, 120); mat = Enum.Material.ForceField
 		end
 
-		for _, obj in ipairs(Camera:GetDescendants()) do
-			if obj:IsA("BasePart") and not obj.Parent:FindFirstChildOfClass("Humanoid") then
-				obj.Color = col
-				obj.Material = mat
+		local targets = {Camera}
+		if workspace:FindFirstChild("ViewModels") then
+			table.insert(targets, workspace.ViewModels)
+		end
+
+		for _, root in ipairs(targets) do
+			for _, obj in ipairs(root:GetDescendants()) do
+				-- Kihagyjuk a kezeket/karokat, csak a fegyver részeit módosítjuk
+				local lowerName = string.lower(obj.Name)
+				local isArm = string.find(lowerName, "arm") or string.find(lowerName, "hand") or string.find(lowerName, "glove")
+				if not isArm then
+					if obj:IsA("SurfaceAppearance") then
+						obj:Destroy()
+					elseif obj:IsA("MeshPart") then
+						obj.TextureID = ""
+						obj.Color = col
+						obj.Material = mat
+					elseif obj:IsA("BasePart") and not obj.Parent:FindFirstChildOfClass("Humanoid") then
+						obj.Color = col
+						obj.Material = mat
+					end
+				end
 			end
 		end
 	end
