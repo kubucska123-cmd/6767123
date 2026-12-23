@@ -1,7 +1,7 @@
 --[[
-    XENOWARE // UNNAMED ENHANCEMENTS (UE) EDITION V4.5
-    Target: Rivals (Xeno Executor Optimized)
-    Features: Real 3D Weapon Skin Swapper (AKEY-47, Drum Gun, etc.), Armory Lock Remover, Hand Filter, CFrame Speed, Hitbox Expander, Ragebot
+    XENOWARE // UNNAMED ENHANCEMENTS (UE) EDITION V4.6
+    Target: Rivals (Xeno PC + Mobile Touch Support)
+    Features: Floating Mobile Toggle, Auto UIScale, Touch Sliders, 3D Weapon Skin Swapper, Armory Lock Remover, Hand Filter, CFrame Speed, Hitbox Expander, Ragebot
 ]]
 
 local UserInputService = game:GetService("UserInputService")
@@ -9,10 +9,13 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GuiService = game:GetService("GuiService")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
--- 1. XENO-SAFE GUI SZÜLŐ
+local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+-- 1. XENO-SAFE / MOBILE-SAFE GUI SZÜLŐ
 local parentGui = nil
 pcall(function()
 	if gethui then
@@ -34,13 +37,14 @@ end
 -- ==========================================
 -- 2. KONFIGURÁCIÓ & AUTO-LOAD
 -- ==========================================
-local ConfigFile = "Xenoware_UE_Rivals_V45.json"
+local ConfigFile = "Xenoware_UE_Rivals_V46.json"
 
 local Config = {
 	Menu = {
 		ToggleKey = "RightShift",
 		Watermark = true,
-		AutoLoad = true
+		AutoLoad = true,
+		MobileButton = true
 	},
 	Legit = {
 		Aimbot = false,
@@ -127,7 +131,6 @@ local listeningForKey = false
 local OriginalPartData = setmetatable({}, {__mode = "k"})
 local CachedSkinModels = {}
 
--- Megkeresi a Rivals valódi 3D skin modelljeit a ReplicatedStorage-ban (pl. AKEY-47, Drum Gun, stb.)
 local function FindSkinModelInStorage(skinName)
 	if CachedSkinModels[skinName] and CachedSkinModels[skinName].Parent then
 		return CachedSkinModels[skinName]
@@ -135,7 +138,6 @@ local function FindSkinModelInStorage(skinName)
 	local lowerTarget = string.lower(skinName)
 	for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
 		if (obj:IsA("Model") or obj:IsA("Folder")) and string.lower(obj.Name) == lowerTarget then
-			-- Ellenőrizzük, hogy tartalmaz-e fegyver részeket (MeshPart / BasePart)
 			if obj:FindFirstChildWhichIsA("BasePart", true) then
 				CachedSkinModels[skinName] = obj
 				return obj
@@ -145,7 +147,6 @@ local function FindSkinModelInStorage(skinName)
 	return nil
 end
 
--- Ellenőrzi, hogy az adott objektum a játékos keze/karja-e (hogy ne színezze át)
 local function IsPlayerArmOrBody(obj)
 	local curr = obj
 	while curr and curr ~= workspace and curr ~= Camera do
@@ -161,27 +162,32 @@ local function IsPlayerArmOrBody(obj)
 	return false
 end
 
--- Armory UI lakatok eltávolítása
-local function CleanArmoryLocks()
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "XenowareUE"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = parentGui
+
+local function CleanArmoryLocks(rootGui)
 	if not Config.Visuals.UnlockAllClient then return end
 	pcall(function()
 		local pGui = LocalPlayer:FindFirstChild("PlayerGui")
 		if not pGui then return end
 
 		for _, gui in ipairs(pGui:GetDescendants()) do
+			if rootGui and gui:IsDescendantOf(rootGui) then
+				continue
+			end
 			local lower = string.lower(gui.Name)
-			-- Lakat ikonok elrejtése (mint a képen az AKEY-47, Drum Gun felett)
 			if gui:IsA("ImageLabel") or gui:IsA("ImageButton") or gui:IsA("Frame") then
 				if string.find(lower, "lock") or string.find(lower, "padlock") or string.find(lower, "unowned") or string.find(lower, "overlay") then
-					if gui.Name ~= "Main" and not gui:IsDescendantOf(ScreenGui) then
-						-- Csak a kis lakat ikonokat rejtjük el, magát a kártya hátterét nem
-						if gui.AbsoluteSize.X < 65 and gui.AbsoluteSize.Y < 65 then
-							gui.Visible = false
-						end
+					if gui.AbsoluteSize.X < 75 and gui.AbsoluteSize.Y < 75 then
+						gui.Visible = false
 					end
 				end
 			end
-			if gui:IsA("GuiButton") and not gui:IsDescendantOf(ScreenGui) then
+			if gui:IsA("GuiButton") then
 				gui.Active = true
 			end
 		end
@@ -196,15 +202,12 @@ local WrapPresets = {
 	["Crimson Hyperbeast"] = {Color = Color3.fromRGB(255, 35, 65), Material = Enum.Material.Neon, Reflectance = 0.15, Texture = "rbxassetid://6071575925"}
 }
 
-local lastAppliedSkin = ""
-
 local function UpdateSkinChanger()
 	local roots = {Camera}
 	if workspace:FindFirstChild("ViewModels") then
 		table.insert(roots, workspace.ViewModels)
 	end
 
-	-- Kikapcsoláskor eredeti modellek és textúrák visszaállítása
 	if not Config.Visuals.SkinChanger then
 		for _, root in ipairs(roots) do
 			for _, obj in ipairs(root:GetDescendants()) do
@@ -226,7 +229,6 @@ local function UpdateSkinChanger()
 				end
 			end
 		end
-		lastAppliedSkin = ""
 		return
 	end
 
@@ -236,7 +238,6 @@ local function UpdateSkinChanger()
 	for _, root in ipairs(roots) do
 		for _, model in ipairs(root:GetChildren()) do
 			if model:IsA("Model") and not Players:GetPlayerFromCharacter(model) then
-				-- Megkeressük a fegyver fő részét (általában Handle, Body, Receiver vagy a legnagyobb MeshPart)
 				local primaryWeaponPart = nil
 				for _, part in ipairs(model:GetDescendants()) do
 					if part:IsA("BasePart") and not IsPlayerArmOrBody(part) and part.Name ~= "UE_ClonedSkinPart" then
@@ -254,7 +255,6 @@ local function UpdateSkinChanger()
 							primaryWeaponPart = part
 						end
 
-						-- Ha van kiválasztott 3D skin modell, az eredeti fegyverrészeket átlátszóvá tesszük
 						if skinModelTemplate then
 							part.Transparency = 1
 						else
@@ -270,7 +270,6 @@ local function UpdateSkinChanger()
 							end
 						end
 
-						-- Outline Glow kezelése
 						local hl = part:FindFirstChild("UE_SkinHL")
 						if Config.Visuals.SkinGlow and not skinModelTemplate then
 							if not hl then
@@ -287,7 +286,6 @@ local function UpdateSkinChanger()
 					end
 				end
 
-				-- 3D Skin Modell ráillesztése a fegyverre (pl. AKEY-47, Drum Gun)
 				if skinModelTemplate and primaryWeaponPart then
 					local existingClone = model:FindFirstChild("UE_ClonedSkin")
 					if existingClone and existingClone:GetAttribute("SkinName") ~= Config.Visuals.TargetSkinName then
@@ -345,7 +343,7 @@ local function UpdateSkinChanger()
 end
 
 -- ==========================================
--- 4. UNNAMED ENHANCEMENTS (UE) UI ENGINE
+-- 4. UNNAMED ENHANCEMENTS (UE) UI ENGINE + MOBILE
 -- ==========================================
 local Palette = {
 	Bg = Color3.fromRGB(10, 10, 12),
@@ -358,15 +356,9 @@ local Palette = {
 	Muted = Color3.fromRGB(135, 135, 148)
 }
 
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "XenowareUE"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = parentGui
-
 -- UE Watermark
 local Watermark = Instance.new("Frame", ScreenGui)
-Watermark.Size = UDim2.new(0, 315, 0, 24)
+Watermark.Size = UDim2.new(0, 310, 0, 24)
 Watermark.Position = UDim2.new(0, 12, 0, 12)
 Watermark.BackgroundColor3 = Palette.Bg
 Watermark.BorderSizePixel = 0
@@ -387,7 +379,7 @@ local WmLabel = Instance.new("TextLabel", Watermark)
 WmLabel.Size = UDim2.new(1, -14, 1, 0)
 WmLabel.Position = UDim2.new(0, 11, 0, 0)
 WmLabel.BackgroundTransparency = 1
-WmLabel.Text = "unnamed enhancements  |  xenoware v4.5"
+WmLabel.Text = "unnamed enhancements  |  xenoware v4.6"
 WmLabel.TextColor3 = Palette.Text
 WmLabel.Font = Enum.Font.Code
 WmLabel.TextSize = 11
@@ -396,8 +388,9 @@ WmLabel.TextXAlignment = Enum.TextXAlignment.Left
 -- Főablak
 local Main = Instance.new("Frame", ScreenGui)
 Main.Name = "Main"
+Main.AnchorPoint = Vector2.new(0.5, 0.5)
 Main.Size = UDim2.new(0, 640, 0, 440)
-Main.Position = UDim2.new(0.5, -320, 0.5, -220)
+Main.Position = UDim2.new(0.5, 0, 0.5, 0)
 Main.BackgroundColor3 = Palette.Bg
 Main.BorderSizePixel = 0
 Main.Active = true
@@ -407,6 +400,58 @@ Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 6)
 local MainStroke = Instance.new("UIStroke", Main)
 MainStroke.Color = Palette.Border
 MainStroke.Thickness = 1
+
+local UIScale = Instance.new("UIScale", Main)
+
+local function RefreshMobileLayout()
+	local vp = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
+	local scaleX = (vp.X - 36) / 640
+	local scaleY = (vp.Y - 64) / 440
+	local scale = math.clamp(math.min(scaleX, scaleY), 0.58, 1.0)
+	UIScale.Scale = scale
+	Watermark.Visible = Config.Menu.Watermark and (vp.X >= 560)
+end
+
+RefreshMobileLayout()
+if Camera then
+	Camera:GetPropertyChangedSignal("ViewportSize"):Connect(RefreshMobileLayout)
+end
+
+-- Lebegő mobil gomb (húzható + nyitja/zárja a menüt)
+local MobileBtn = Instance.new("TextButton", ScreenGui)
+MobileBtn.Name = "UE_MobileToggle"
+MobileBtn.Size = UDim2.new(0, 48, 0, 48)
+MobileBtn.Position = UDim2.new(0, 14, 0.5, -24)
+MobileBtn.BackgroundColor3 = Palette.Section
+MobileBtn.Text = "UE"
+MobileBtn.TextColor3 = Palette.Accent
+MobileBtn.Font = Enum.Font.Code
+MobileBtn.TextSize = 14
+MobileBtn.Active = true
+MobileBtn.Draggable = true
+MobileBtn.Visible = Config.Menu.MobileButton or IsMobile
+Instance.new("UICorner", MobileBtn).CornerRadius = UDim.new(0, 8)
+
+local MbStroke = Instance.new("UIStroke", MobileBtn)
+MbStroke.Color = Palette.Accent
+MbStroke.Thickness = 1.2
+
+local btnMoved = false
+MobileBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		btnMoved = false
+	end
+end)
+MobileBtn.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
+		btnMoved = true
+	end
+end)
+MobileBtn.MouseButton1Click:Connect(function()
+	if not btnMoved then
+		Main.Visible = not Main.Visible
+	end
+end)
 
 -- Bal oldali navigáció
 local Sidebar = Instance.new("Frame", Main)
@@ -435,7 +480,7 @@ local SubBrand = Instance.new("TextLabel", Sidebar)
 SubBrand.Size = UDim2.new(1, -20, 0, 16)
 SubBrand.Position = UDim2.new(0, 14, 0, 34)
 SubBrand.BackgroundTransparency = 1
-SubBrand.Text = "xenoware // v4.5"
+SubBrand.Text = "xenoware // v4.6"
 SubBrand.TextColor3 = Palette.Accent
 SubBrand.Font = Enum.Font.Code
 SubBrand.TextSize = 11
@@ -460,7 +505,7 @@ local TabButtons = {}
 
 local function CreateTab(name)
 	local btn = Instance.new("TextButton", TabList)
-	btn.Size = UDim2.new(1, 0, 0, 30)
+	btn.Size = UDim2.new(1, 0, 0, 32)
 	btn.BackgroundColor3 = Palette.Sidebar
 	btn.BorderSizePixel = 0
 	btn.Text = "  " .. string.lower(name)
@@ -481,7 +526,7 @@ local function CreateTab(name)
 	page.Size = UDim2.new(1, 0, 1, 0)
 	page.BackgroundTransparency = 1
 	page.BorderSizePixel = 0
-	page.ScrollBarThickness = 2
+	page.ScrollBarThickness = 3
 	page.ScrollBarImageColor3 = Palette.Accent
 	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	page.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -547,7 +592,7 @@ end
 
 local function AddToggle(section, text, default, callback)
 	local row = Instance.new("Frame", section)
-	row.Size = UDim2.new(1, 0, 0, 24)
+	row.Size = UDim2.new(1, 0, 0, 26)
 	row.BackgroundTransparency = 1
 
 	local lbl = Instance.new("TextLabel", row)
@@ -560,8 +605,8 @@ local function AddToggle(section, text, default, callback)
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 
 	local btn = Instance.new("TextButton", row)
-	btn.Size = UDim2.new(0, 34, 0, 16)
-	btn.Position = UDim2.new(1, -34, 0.5, -8)
+	btn.Size = UDim2.new(0, 40, 0, 20)
+	btn.Position = UDim2.new(1, -40, 0.5, -10)
 	btn.BackgroundColor3 = default and Palette.Accent or Palette.Element
 	btn.Text = default and "on" or "off"
 	btn.TextColor3 = default and Palette.Bg or Palette.Muted
@@ -580,9 +625,17 @@ local function AddToggle(section, text, default, callback)
 	end)
 end
 
+local function IsPointerDownInput(inputType)
+	return inputType == Enum.UserInputType.MouseButton1 or inputType == Enum.UserInputType.Touch
+end
+
+local function IsPointerMoveInput(inputType)
+	return inputType == Enum.UserInputType.MouseMovement or inputType == Enum.UserInputType.Touch
+end
+
 local function AddSlider(section, text, min, max, default, decimals, callback)
 	local holder = Instance.new("Frame", section)
-	holder.Size = UDim2.new(1, 0, 0, 34)
+	holder.Size = UDim2.new(1, 0, 0, 38)
 	holder.BackgroundTransparency = 1
 
 	local lbl = Instance.new("TextLabel", holder)
@@ -605,8 +658,8 @@ local function AddSlider(section, text, min, max, default, decimals, callback)
 	valLbl.TextXAlignment = Enum.TextXAlignment.Right
 
 	local bar = Instance.new("TextButton", holder)
-	bar.Size = UDim2.new(1, 0, 0, 6)
-	bar.Position = UDim2.new(0, 0, 0, 20)
+	bar.Size = UDim2.new(1, 0, 0, 10)
+	bar.Position = UDim2.new(0, 0, 0, 22)
 	bar.BackgroundColor3 = Palette.Element
 	bar.Text = ""
 	bar.AutoButtonColor = false
@@ -621,7 +674,7 @@ local function AddSlider(section, text, min, max, default, decimals, callback)
 
 	local dragging = false
 	local function update(input)
-		local p = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		local p = math.clamp((input.Position.X - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
 		fill.Size = UDim2.new(p, 0, 1, 0)
 		local raw = min + (max - min) * p
 		local m = 10 ^ decimals
@@ -631,22 +684,27 @@ local function AddSlider(section, text, min, max, default, decimals, callback)
 	end
 
 	bar.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true; update(i) end
+		if IsPointerDownInput(i.UserInputType) then
+			dragging = true
+			update(i)
+		end
 	end)
 	UserInputService.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 and dragging then
+		if IsPointerDownInput(i.UserInputType) and dragging then
 			dragging = false
 			if Config.Menu.AutoLoad then SaveConfig() end
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(i)
-		if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then update(i) end
+		if dragging and IsPointerMoveInput(i.UserInputType) then
+			update(i)
+		end
 	end)
 end
 
 local function AddDropdown(section, text, options, default, callback)
 	local row = Instance.new("Frame", section)
-	row.Size = UDim2.new(1, 0, 0, 26)
+	row.Size = UDim2.new(1, 0, 0, 28)
 	row.BackgroundTransparency = 1
 
 	local lbl = Instance.new("TextLabel", row)
@@ -662,8 +720,8 @@ local function AddDropdown(section, text, options, default, callback)
 	for i, v in ipairs(options) do if v == default then idx = i end end
 
 	local btn = Instance.new("TextButton", row)
-	btn.Size = UDim2.new(0, 185, 0, 20)
-	btn.Position = UDim2.new(1, -185, 0.5, -10)
+	btn.Size = UDim2.new(0, 185, 0, 22)
+	btn.Position = UDim2.new(1, -185, 0.5, -11)
 	btn.BackgroundColor3 = Palette.Element
 	btn.Text = options[idx]
 	btn.TextColor3 = Palette.Accent
@@ -694,11 +752,10 @@ CombatBtn.BackgroundColor3 = Palette.Element
 CombatBtn.TextColor3 = Palette.Text
 CombatInd.Visible = true
 
--- COMBAT TAB
 local AimSec = CreateSection(CombatPage, "aimbot & silent assist")
 AddToggle(AimSec, "camera aimbot", Config.Legit.Aimbot, function(v) Config.Legit.Aimbot = v end)
-AddToggle(AimSec, "silent snap (lövésre ráfordít)", Config.Legit.SilentSnap, function(v) Config.Legit.SilentSnap = v end)
-AddToggle(AimSec, "hold right mouse button", Config.Legit.HoldRMB, function(v) Config.Legit.HoldRMB = v end)
+AddToggle(AimSec, "silent snap (on fire)", Config.Legit.SilentSnap, function(v) Config.Legit.SilentSnap = v end)
+AddToggle(AimSec, "hold right mouse (pc)", Config.Legit.HoldRMB, function(v) Config.Legit.HoldRMB = v end)
 AddToggle(AimSec, "wall check", Config.Legit.WallCheck, function(v) Config.Legit.WallCheck = v end)
 AddToggle(AimSec, "team check (only enemies)", Config.Legit.TeamCheck, function(v) Config.Legit.TeamCheck = v end)
 AddDropdown(AimSec, "target hitbox", {"Head", "HumanoidRootPart", "UpperTorso"}, Config.Legit.TargetPart, function(v) Config.Legit.TargetPart = v end)
@@ -709,7 +766,6 @@ AddSlider(FovSec, "fov radius", 30, 500, Config.Legit.FOV, 0, function(v) Config
 AddSlider(FovSec, "smoothness", 0.05, 1.0, Config.Legit.Smoothness, 2, function(v) Config.Legit.Smoothness = v end)
 AddSlider(FovSec, "prediction", 0.00, 0.20, Config.Legit.Prediction, 3, function(v) Config.Legit.Prediction = v end)
 
--- RAGE & HITBOX TAB
 local RageSec = CreateSection(RagePage, "ragebot (enemy target lock)")
 AddToggle(RageSec, "ragebot enabled", Config.Rage.Ragebot, function(v)
 	Config.Rage.Ragebot = v
@@ -725,7 +781,6 @@ AddToggle(HbSec, "hitbox expander enabled", Config.Rage.HitboxExpander, function
 AddSlider(HbSec, "enemy head/hitbox size", 2, 18, Config.Rage.HitboxSize, 1, function(v) Config.Rage.HitboxSize = v end)
 AddSlider(HbSec, "hitbox transparency", 0.1, 1.0, Config.Rage.HitboxTransparency, 2, function(v) Config.Rage.HitboxTransparency = v end)
 
--- MOVEMENT TAB
 local SpeedSec = CreateSection(MovePage, "speed & jump bypass")
 AddToggle(SpeedSec, "cframe speed boost (working)", Config.Movement.CFrameSpeed, function(v) Config.Movement.CFrameSpeed = v end)
 AddSlider(SpeedSec, "speed boost power", 0.10, 2.50, Config.Movement.SpeedMultiplier, 2, function(v) Config.Movement.SpeedMultiplier = v end)
@@ -736,11 +791,10 @@ local AaSec = CreateSection(MovePage, "anti-aim")
 AddToggle(AaSec, "spinbot", Config.Movement.Spinbot, function(v) Config.Movement.Spinbot = v end)
 AddSlider(AaSec, "spin speed", 5, 60, Config.Movement.SpinSpeed, 0, function(v) Config.Movement.SpinSpeed = v end)
 
--- SKINS & VISUALS TAB (Real 3D Skin Swapper + Armory Lock Remover)
 local SkinSec = CreateSection(VisPage, "3d weapon skin changer & armory")
 AddToggle(SkinSec, "remove armory padlocks", Config.Visuals.UnlockAllClient, function(v)
 	Config.Visuals.UnlockAllClient = v
-	if v then CleanArmoryLocks() end
+	if v then CleanArmoryLocks(ScreenGui) end
 end)
 AddToggle(SkinSec, "weapon skin changer (active)", Config.Visuals.SkinChanger, function(v)
 	Config.Visuals.SkinChanger = v
@@ -761,29 +815,32 @@ AddToggle(EspSec, "master esp", Config.Visuals.ESP, function(v) Config.Visuals.E
 AddToggle(EspSec, "enemy chams (highlight)", Config.Visuals.Chams, function(v) Config.Visuals.Chams = v end)
 AddToggle(EspSec, "name & health", Config.Visuals.Names, function(v) Config.Visuals.Names = v end)
 
--- SETTINGS TAB
-local CfgSec = CreateSection(SetPage, "menu & auto-load")
+local CfgSec = CreateSection(SetPage, "menu, mobile & auto-load")
+AddToggle(CfgSec, "floating mobile button", Config.Menu.MobileButton, function(v)
+	Config.Menu.MobileButton = v
+	MobileBtn.Visible = v or IsMobile
+end)
 AddToggle(CfgSec, "watermark", Config.Menu.Watermark, function(v)
 	Config.Menu.Watermark = v
-	Watermark.Visible = v
+	RefreshMobileLayout()
 end)
 AddToggle(CfgSec, "auto-save & auto-load config", Config.Menu.AutoLoad, function(v) Config.Menu.AutoLoad = v end)
 
 local KeyRow = Instance.new("Frame", CfgSec)
-KeyRow.Size = UDim2.new(1, 0, 0, 26)
+KeyRow.Size = UDim2.new(1, 0, 0, 28)
 KeyRow.BackgroundTransparency = 1
 local KeyLbl = Instance.new("TextLabel", KeyRow)
 KeyLbl.Size = UDim2.new(0.6, 0, 1, 0)
 KeyLbl.BackgroundTransparency = 1
-KeyLbl.Text = "menu toggle key"
+KeyLbl.Text = "menu toggle key (pc)"
 KeyLbl.TextColor3 = Palette.Text
 KeyLbl.Font = Enum.Font.Code
 KeyLbl.TextSize = 12
 KeyLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local KeyBtn = Instance.new("TextButton", KeyRow)
-KeyBtn.Size = UDim2.new(0, 110, 0, 20)
-KeyBtn.Position = UDim2.new(1, -110, 0.5, -10)
+KeyBtn.Size = UDim2.new(0, 110, 0, 22)
+KeyBtn.Position = UDim2.new(1, -110, 0.5, -11)
 KeyBtn.BackgroundColor3 = Palette.Element
 KeyBtn.Text = Config.Menu.ToggleKey
 KeyBtn.TextColor3 = Palette.Accent
@@ -826,10 +883,16 @@ local function IsVisible(part, char)
 	return true
 end
 
+local function GetPointerPos()
+	local pos = UserInputService:GetMouseLocation()
+	local inset = GuiService:GetGuiInset()
+	return Vector2.new(pos.X, pos.Y - inset.Y)
+end
+
 local function GetFOVTarget()
 	local bestPart = nil
 	local shortestDist = Config.Legit.FOV
-	local mousePos = UserInputService:GetMouseLocation()
+	local pointerPos = GetPointerPos()
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		if IsEnemy(player) then
@@ -838,7 +901,7 @@ local function GetFOVTarget()
 			if part then
 				local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
 				if onScreen then
-					local dist = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+					local dist = (Vector2.new(screenPos.X, screenPos.Y) - pointerPos).Magnitude
 					if dist < shortestDist and IsVisible(part, char) then
 						shortestDist = dist
 						bestPart = part
@@ -888,7 +951,8 @@ UserInputService.InputBegan:Connect(function(input, gpe)
 		Main.Visible = not Main.Visible
 	end
 
-	if not gpe and input.UserInputType == Enum.UserInputType.MouseButton1 and Config.Legit.SilentSnap and not Config.Rage.Ragebot then
+	local isFireInput = (input.UserInputType == Enum.UserInputType.MouseButton1) or (input.UserInputType == Enum.UserInputType.Touch)
+	if not gpe and isFireInput and Config.Legit.SilentSnap and not Config.Rage.Ragebot then
 		local target = GetFOVTarget()
 		if target then
 			local oldCF = Camera.CFrame
@@ -970,7 +1034,13 @@ RunService.Heartbeat:Connect(function(dt)
 
 			if Config.Rage.AutoFire and (tick() - lastShotTime >= Config.Rage.FireDelay) then
 				lastShotTime = tick()
-				pcall(function() if mouse1click then mouse1click() end end)
+				pcall(function()
+					if mouse1click then
+						mouse1click()
+					elseif myChar:FindFirstChildOfClass("Tool") then
+						myChar:FindFirstChildOfClass("Tool"):Activate()
+					end
+				end)
 			end
 		end
 	end
@@ -978,15 +1048,15 @@ end)
 
 local lastAssetTick = 0
 RunService.RenderStepped:Connect(function()
-	local mousePos = UserInputService:GetMouseLocation()
-	FOVCircle.Position = UDim2.new(0, mousePos.X, 0, mousePos.Y)
+	local pointerPos = GetPointerPos()
+	FOVCircle.Position = UDim2.new(0, pointerPos.X, 0, pointerPos.Y)
 	FOVCircle.Size = UDim2.new(0, Config.Legit.FOV * 2, 0, Config.Legit.FOV * 2)
 	FOVCircle.Visible = Config.Legit.ShowFOV and (Config.Legit.Aimbot or Config.Legit.SilentSnap)
 
 	if tick() - lastAssetTick >= 0.25 then
 		lastAssetTick = tick()
 		if Config.Visuals.UnlockAllClient then
-			CleanArmoryLocks()
+			CleanArmoryLocks(ScreenGui)
 		end
 		if Config.Visuals.SkinChanger then
 			UpdateSkinChanger()
@@ -994,7 +1064,7 @@ RunService.RenderStepped:Connect(function()
 	end
 
 	if Config.Legit.Aimbot and not Config.Rage.Ragebot then
-		local canAim = not Config.Legit.HoldRMB or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+		local canAim = IsMobile or (not Config.Legit.HoldRMB) or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 		if canAim then
 			local target = GetFOVTarget()
 			if target then
@@ -1004,12 +1074,14 @@ RunService.RenderStepped:Connect(function()
 				local screenPos, onScreen = Camera:WorldToViewportPoint(pred)
 				if onScreen then
 					local moved = false
-					pcall(function()
-						if mousemoverel then
-							mousemoverel((screenPos.X - mousePos.X) * Config.Legit.Smoothness, (screenPos.Y - mousePos.Y) * Config.Legit.Smoothness)
-							moved = true
-						end
-					end)
+					if not IsMobile then
+						pcall(function()
+							if mousemoverel then
+								mousemoverel((screenPos.X - pointerPos.X) * Config.Legit.Smoothness, (screenPos.Y - pointerPos.Y) * Config.Legit.Smoothness)
+								moved = true
+							end
+						end)
+					end
 					if not moved then
 						Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(Camera.CFrame.Position, pred), Config.Legit.Smoothness)
 					end
