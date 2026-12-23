@@ -1,7 +1,7 @@
 --[[
-    XENOWARE // UNNAMED ENHANCEMENTS (UE) EDITION V4.6
+    XENOWARE // UNNAMED ENHANCEMENTS (UE) EDITION V4.7
     Target: Rivals (Xeno PC + Mobile Touch Support)
-    Features: Floating Mobile Toggle, Auto UIScale, Touch Sliders, 3D Weapon Skin Swapper, Armory Lock Remover, Hand Filter, CFrame Speed, Hitbox Expander, Ragebot
+    Changes: Strict Enemy-Only Filter (Skips Lobby, Shooting Range, Dummies, ForceField, Spectators)
 ]]
 
 local UserInputService = game:GetService("UserInputService")
@@ -37,7 +37,7 @@ end
 -- ==========================================
 -- 2. KONFIGURÁCIÓ & AUTO-LOAD
 -- ==========================================
-local ConfigFile = "Xenoware_UE_Rivals_V46.json"
+local ConfigFile = "Xenoware_UE_Rivals_V47.json"
 
 local Config = {
 	Menu = {
@@ -52,6 +52,7 @@ local Config = {
 		HoldRMB = true,
 		WallCheck = true,
 		TeamCheck = true,
+		StrictMatchOnly = true,
 		TargetPart = "Head",
 		FOV = 160,
 		ShowFOV = true,
@@ -126,7 +127,113 @@ local lastShotTime = 0
 local listeningForKey = false
 
 -- ==========================================
--- 3. 3D SKIN MODEL SWAPPER & ARMORY UNLOCKER
+-- 3. SZIGORÚ ELLENFÉL / MECCS SZŰRŐ (NO LOBBY / NO RANGE)
+-- ==========================================
+local BlockedZoneKeywords = {
+	"lobby", "shootingrange", "shooting_range", "range", "safezone", "safe_zone",
+	"spawn", "spectate", "spectator", "afk", "menu", "dummy", "dummies", "target", "targets"
+}
+
+local function HasBlockedKeyword(str)
+	if not str or str == "" then return false end
+	local lower = string.lower(tostring(str))
+	for _, kw in ipairs(BlockedZoneKeywords) do
+		if string.find(lower, kw, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function IsInBlockedHierarchy(instance)
+	local curr = instance
+	while curr and curr ~= workspace do
+		if HasBlockedKeyword(curr.Name) then
+			return true
+		end
+		curr = curr.Parent
+	end
+	return false
+end
+
+local function IsPlayerInNonCombatState(player)
+	if not player then return true end
+	if HasBlockedKeyword(player.Team and player.Team.Name) then
+		return true
+	end
+
+	-- Gyakori attribútumok ellenőrzése (lobby / range / spectator)
+	local ok, attrs = pcall(function() return player:GetAttributes() end)
+	if ok and type(attrs) == "table" then
+		for k, v in pairs(attrs) do
+			local lk = string.lower(tostring(k))
+			if (string.find(lk, "lobby") or string.find(lk, "range") or string.find(lk, "spectat") or string.find(lk, "safe")) and v == true then
+				return true
+			end
+			if (string.find(lk, "inmatch") or string.find(lk, "ingame") or string.find(lk, "playing") or string.find(lk, "alive")) and v == false then
+				return true
+			end
+		end
+	end
+
+	-- Gyakori érték-objektumok ellenőrzése a játékoson
+	for _, obj in ipairs(player:GetChildren()) do
+		if obj:IsA("BoolValue") or obj:IsA("StringValue") then
+			local ln = string.lower(obj.Name)
+			if obj:IsA("BoolValue") then
+				if (string.find(ln, "lobby") or string.find(ln, "range") or string.find(ln, "spectat")) and obj.Value == true then
+					return true
+				end
+			elseif obj:IsA("StringValue") and HasBlockedKeyword(obj.Value) then
+				return true
+			end
+		end
+	end
+
+	return false
+end
+
+local function IsValidEnemyCharacter(char, player)
+	if not char or not char.Parent then return false end
+	if IsInBlockedHierarchy(char) then return false end
+
+	-- Spawn / lobby ForceField védelem kizárása
+	if char:FindFirstChildOfClass("ForceField") then return false end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local head = char:FindFirstChild("Head")
+	if not hum or not hrp or not head or hum.Health <= 0 then return false end
+
+	if Config.Legit.StrictMatchOnly then
+		-- Ha a saját karakterünk is valamilyen blokkolt zónában van (pl. lobby/range), ne célozzon
+		local myChar = LocalPlayer.Character
+		if myChar and IsInBlockedHierarchy(myChar) then
+			return false
+		end
+		if IsPlayerInNonCombatState(LocalPlayer) then
+			return false
+		end
+	end
+
+	if player then
+		if player == LocalPlayer then return false end
+		if Config.Legit.TeamCheck and player.Team ~= nil and LocalPlayer.Team ~= nil then
+			if player.Team == LocalPlayer.Team then return false end
+		end
+		if IsPlayerInNonCombatState(player) then return false end
+	end
+
+	return true
+end
+
+local function IsEnemy(player)
+	if not player or player == LocalPlayer then return false end
+	return IsValidEnemyCharacter(player.Character, player)
+end
+
+-- ==========================================
+-- 4. 3D SKIN MODEL SWAPPER & ARMORY UNLOCKER
 -- ==========================================
 local OriginalPartData = setmetatable({}, {__mode = "k"})
 local CachedSkinModels = {}
@@ -343,7 +450,7 @@ local function UpdateSkinChanger()
 end
 
 -- ==========================================
--- 4. UNNAMED ENHANCEMENTS (UE) UI ENGINE + MOBILE
+-- 5. UNNAMED ENHANCEMENTS (UE) UI ENGINE + MOBILE
 -- ==========================================
 local Palette = {
 	Bg = Color3.fromRGB(10, 10, 12),
@@ -356,7 +463,6 @@ local Palette = {
 	Muted = Color3.fromRGB(135, 135, 148)
 }
 
--- UE Watermark
 local Watermark = Instance.new("Frame", ScreenGui)
 Watermark.Size = UDim2.new(0, 310, 0, 24)
 Watermark.Position = UDim2.new(0, 12, 0, 12)
@@ -379,13 +485,12 @@ local WmLabel = Instance.new("TextLabel", Watermark)
 WmLabel.Size = UDim2.new(1, -14, 1, 0)
 WmLabel.Position = UDim2.new(0, 11, 0, 0)
 WmLabel.BackgroundTransparency = 1
-WmLabel.Text = "unnamed enhancements  |  xenoware v4.6"
+WmLabel.Text = "unnamed enhancements  |  xenoware v4.7"
 WmLabel.TextColor3 = Palette.Text
 WmLabel.Font = Enum.Font.Code
 WmLabel.TextSize = 11
 WmLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- Főablak
 local Main = Instance.new("Frame", ScreenGui)
 Main.Name = "Main"
 Main.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -417,7 +522,6 @@ if Camera then
 	Camera:GetPropertyChangedSignal("ViewportSize"):Connect(RefreshMobileLayout)
 end
 
--- Lebegő mobil gomb (húzható + nyitja/zárja a menüt)
 local MobileBtn = Instance.new("TextButton", ScreenGui)
 MobileBtn.Name = "UE_MobileToggle"
 MobileBtn.Size = UDim2.new(0, 48, 0, 48)
@@ -453,7 +557,6 @@ MobileBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Bal oldali navigáció
 local Sidebar = Instance.new("Frame", Main)
 Sidebar.Size = UDim2.new(0, 150, 1, 0)
 Sidebar.BackgroundColor3 = Palette.Sidebar
@@ -480,7 +583,7 @@ local SubBrand = Instance.new("TextLabel", Sidebar)
 SubBrand.Size = UDim2.new(1, -20, 0, 16)
 SubBrand.Position = UDim2.new(0, 14, 0, 34)
 SubBrand.BackgroundTransparency = 1
-SubBrand.Text = "xenoware // v4.6"
+SubBrand.Text = "xenoware // v4.7"
 SubBrand.TextColor3 = Palette.Accent
 SubBrand.Font = Enum.Font.Code
 SubBrand.TextSize = 11
@@ -494,7 +597,6 @@ TabList.BackgroundTransparency = 1
 local TabLayout = Instance.new("UIListLayout", TabList)
 TabLayout.Padding = UDim.new(0, 4)
 
--- Tartalom terület
 local Content = Instance.new("Frame", Main)
 Content.Size = UDim2.new(1, -166, 1, -16)
 Content.Position = UDim2.new(0, 158, 0, 8)
@@ -739,7 +841,7 @@ local function AddDropdown(section, text, options, default, callback)
 end
 
 -- ==========================================
--- 5. FÜLEK ÉS FUNKCIÓK FELÉPÍTÉSE
+-- 6. FÜLEK ÉS FUNKCIÓK FELÉPÍTÉSE
 -- ==========================================
 local CombatPage, CombatBtn, CombatInd = CreateTab("Combat")
 local RagePage, _, _ = CreateTab("Rage & Hitbox")
@@ -758,6 +860,7 @@ AddToggle(AimSec, "silent snap (on fire)", Config.Legit.SilentSnap, function(v) 
 AddToggle(AimSec, "hold right mouse (pc)", Config.Legit.HoldRMB, function(v) Config.Legit.HoldRMB = v end)
 AddToggle(AimSec, "wall check", Config.Legit.WallCheck, function(v) Config.Legit.WallCheck = v end)
 AddToggle(AimSec, "team check (only enemies)", Config.Legit.TeamCheck, function(v) Config.Legit.TeamCheck = v end)
+AddToggle(AimSec, "skip lobby / shooting range", Config.Legit.StrictMatchOnly, function(v) Config.Legit.StrictMatchOnly = v end)
 AddDropdown(AimSec, "target hitbox", {"Head", "HumanoidRootPart", "UpperTorso"}, Config.Legit.TargetPart, function(v) Config.Legit.TargetPart = v end)
 
 local FovSec = CreateSection(CombatPage, "fov & smoothing")
@@ -854,21 +957,8 @@ KeyBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==========================================
--- 6. HARCI ÉS VIZUÁLIS CIKLUSOK
+-- 7. HARCI ÉS VIZUÁLIS CIKLUSOK
 -- ==========================================
-local function IsEnemy(player)
-	if not player or player == LocalPlayer then return false end
-	if Config.Legit.TeamCheck and player.Team ~= nil and LocalPlayer.Team ~= nil then
-		if player.Team == LocalPlayer.Team then return false end
-	end
-	local char = player.Character
-	if not char or not char.Parent then return false end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local hrp = char:FindFirstChild("HumanoidRootPart")
-	if not hum or not hrp or hum.Health <= 0 then return false end
-	return true
-end
-
 local function IsVisible(part, char)
 	if not Config.Legit.WallCheck then return true end
 	local origin = Camera.CFrame.Position
@@ -1010,7 +1100,7 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 
 		local lockedPlr = lockedTarget and Players:GetPlayerFromCharacter(lockedTarget)
-		if not lockedTarget or not lockedTarget.Parent or (lockedPlr and not IsEnemy(lockedPlr)) then
+		if not lockedTarget or not IsValidEnemyCharacter(lockedTarget, lockedPlr) then
 			lockedTarget = FindRageEnemy()
 		end
 
